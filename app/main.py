@@ -172,10 +172,18 @@ class Widget(BaseModel):
     id: str | None = None
     title: str = "Widget"
     x: int = Field(0, ge=0)
-    y: int = Field(0, ge=0)
+    y: float = Field(0, ge=0, multiple_of=0.25)
     w: int = Field(3, ge=1, le=12)
-    h: int = Field(2, ge=1, le=20)
+    h: float = Field(2, ge=1, le=20, multiple_of=0.25)
     config: dict = {}
+
+
+class Rect(BaseModel):
+    id: str
+    x: int
+    y: float
+    w: int
+    h: float
 
 
 @app.get("/api/widgets")
@@ -197,6 +205,12 @@ def update_widget(wid: str, w: Widget):
         # Layout overlap is enforced client-side during drag; the grid UI never sends overlaps.
         return store.update_widget(c, wid, w.title, {"x": w.x, "y": w.y, "w": w.w, "h": w.h}, w.config,
                                    check_overlap=False)
+
+
+@app.put("/api/layout", status_code=204)
+def save_layout(rects: list[Rect]):
+    with closing(db()) as c:
+        store.save_layout(c, [r.model_dump() for r in rects])
 
 
 @app.post("/api/widgets/{wid}/grant")

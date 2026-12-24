@@ -1,7 +1,7 @@
 {
   "name": "Countdown",
   "description": "Counts down to (or up from) a date and time. No network access.",
-  "size": { "w": 3, "h": 2 },
+  "size": { "w": 3, "h": 1.5 },
   "permissions": { "hosts": [], "secrets": [] },
   "props": {
     "label": { "type": "string", "label": "Label", "default": "New Year" },

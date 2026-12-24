@@ -23,6 +23,7 @@ the look.
 | `--accent`, `--accent-text` | buttons, highlights, and the text on them |
 | `--danger`, `--warning`, `--success` | errors, attention, OK states |
 | `--radius` | corner radius of cards (smaller elements derive from it) |
+| `--button-radius` | corner radius of buttons (`999px` for pills) |
 | `--font` | font stack |
 | `--shadow` | card shadow |
 | `--overlay` | backdrop behind dialogs |
@@ -34,7 +35,7 @@ the look.
 | `--backdrop` | page background layers drawn over `--bg` (glows, grids), or `none` |
 | `--glow` | box-shadow for hover/focus glow, or `none` |
 
-Fonts: the families in `static/fonts/fonts.css` (Space Grotesk, Chakra Petch, JetBrains Mono) are bundled and work offline, including inside widgets. Other names fall back to whatever the viewer's system has.
+Fonts: the families in `static/fonts/fonts.css` (Space Grotesk, Chakra Petch, JetBrains Mono, Geist) are bundled and work offline, including inside widgets. Other names fall back to whatever the viewer's system has.
 
 Token values may reference other tokens, e.g. `"--font-display": "var(--font)"`.
 

@@ -1,7 +1,7 @@
 {
   "name": "CPU temperature",
   "description": "Live CPU temperature with warning thresholds (Linux / Raspberry Pi sensors).",
-  "size": { "w": 3, "h": 2 },
+  "size": { "w": 3, "h": 1.75 },
   "permissions": { "capabilities": ["system"] },
   "props": {
     "unit": { "type": "select", "label": "Unit", "options": ["C", "F"], "default": "C" },

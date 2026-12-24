@@ -6,7 +6,7 @@ import { Chat } from "/chat.js";
 import { Editor } from "/editor.js";
 
 const html = htm.bind(h);
-const COLS = 12, GAP = 12, ROW = 80;
+const COLS = 12, GAP = 12, ROW = 80, MAX_H = 20;
 
 const COMPACT = 700; // below this grid width, widgets stack in one or two columns (phones, small tablets)
 
@@ -33,8 +33,34 @@ function stackLayout(widgets, width) {
 
 const css = (r) => Object.fromEntries(Object.entries(r).map(([k, v]) => [k, v + "px"])); // Preact 11 won't add px
 
+// Heights and rows snap to quarter rows, so a card can hug its content instead of leaving a blank strip.
+const STEP = 0.25;
+const snap = (v) => Math.round(v / STEP) * STEP;
+
 const overlaps = (a, b) =>
   a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+
+// Close vertical gaps: every widget slides up until it meets the one above it. `active` is the widget
+// being dragged ({...w, x, y, w, h} at its new slot) and `from` its rect before the drag; whatever it
+// lands on makes room instead of blocking the drop.
+function settle(widgets, active, from) {
+  const list = active ? widgets.map((w) => (w.id === active.id ? active : w)) : widgets;
+  const order = (w) => {
+    if (!active || w.id === active.id || !overlaps(w, active)) return w.y;
+    const middle = w.y + w.h / 2;
+    const resized = from.w !== active.w || from.h !== active.h;
+    const above = !resized && (active.y > from.y ? active.y + active.h > middle : active.y >= middle);
+    return active.y + (above ? -0.01 : 0.01);
+  };
+  const tops = Array(COLS).fill(0);
+  const y = {};
+  for (const w of [...list].sort((a, b) => order(a) - order(b) || a.x - b.x)) {
+    const cols = tops.slice(w.x, w.x + w.w);
+    y[w.id] = Math.max(0, ...cols);
+    tops.fill(y[w.id] + w.h, w.x, w.x + w.w);
+  }
+  return list.map((w) => (w.y === y[w.id] ? w : { ...w, y: y[w.id] }));
+}
 
 // Mirror of store.theme_css(): the server inlines the same rule on first paint.
 const themeCss = (vars) =>
@@ -66,12 +92,25 @@ function App() {
   ctx.current = { defs, secretNames, theme };
   const [width, setWidth] = useState(1000);
 
+  // Show a new layout and save the widgets whose place differs from `before` (what the server has).
+  const saves = useRef(Promise.resolve());
+  const applyLayout = (before, after) => {
+    setWidgets(after);
+    const old = Object.fromEntries(before.map((w) => [w.id, w]));
+    const moved = after.filter((w) => ["x", "y", "w", "h"].some((k) => old[w.id]?.[k] !== w[k]));
+    if (!moved.length) return;
+    const rects = moved.map(({ id, x, y, w, h }) => ({ id, x, y, w, h }));
+    // One at a time: with overlapping requests an older layout could be stored last.
+    return (saves.current = saves.current.then(() => api("/layout", "PUT", rects))
+      .catch((e) => alert("Could not save the layout: " + e.message)));
+  };
+
   const refresh = async () => {
     const [ws, ds, th, tl] = await Promise.all([api("/widgets"), api("/widget-defs"), api("/theme"), api("/themes")]);
     setThemes(tl);
     for (const k of Object.keys(frames.current)) if (!ws.some((w) => w.id === k)) delete frames.current[k];
     setDefs(Object.fromEntries(ds.map((d) => [d.id, d])));
-    setWidgets(ws);
+    applyLayout(ws, settle(ws));
     setTheme(th);
   };
   useEffect(() => {
@@ -142,6 +181,7 @@ function App() {
       if (!w) return;
       if (m.type === "hello") return post(wid, { type: "init", payload: framePayload(w) });
       if (m.type === "error") return setFrameErrors((s) => ({ ...s, [wid]: String(m.payload?.message || "error") }));
+      if (m.type === "size") return fitTo.current(w, Number(m.payload?.height));
       const handler = handlers[m.type];
       if (!handler) return post(wid, { type: "reply", id: m.id, ok: false, error: `unknown call ${m.type}` });
       try {
@@ -172,7 +212,6 @@ function App() {
     left: w.x * (cw + GAP), top: w.y * (ROW + GAP),
     width: w.w * cw + (w.w - 1) * GAP, height: w.h * ROW + (w.h - 1) * GAP,
   });
-  const rows = Math.max(6, ...widgets.map((w) => w.y + w.h + 1));
   const compact = width < COMPACT; // no drag/resize here: touch drags would fight page scrolling
   const stacked = compact && stackLayout(widgets, width);
 
@@ -181,12 +220,13 @@ function App() {
   const doAdd = async (def) => {
     const probe = { w: def.size.w, h: def.size.h };
     const cur = latest.current;
-    for (let y = 0; ; y++)
+    for (const y of [0, ...cur.map((o) => o.y + o.h).sort((a, b) => a - b)])
       for (let x = 0; x <= COLS - probe.w; x++) {
         const cand = { ...probe, x, y };
         if (!cur.some((o) => overlaps(cand, o))) {
           const created = await api("/widgets", "POST", { title: def.name, ...cand, config: { type: def.id, props: {} } });
-          return setWidgets([...latest.current, created]);
+          const all = [...latest.current, created];
+          return applyLayout(all, settle(all));
         }
       }
   };
@@ -195,7 +235,8 @@ function App() {
     await api("/widgets/" + id, "DELETE");
     delete frames.current[id];
     delete loads.current[id];
-    setWidgets(latest.current.filter((w) => w.id !== id));
+    const left = latest.current.filter((w) => w.id !== id);
+    applyLayout(left, settle(left));
   };
 
   const reload = (id) => setNonces((n) => ({ ...n, [id]: (n[id] || 0) + 1 }));
@@ -215,11 +256,11 @@ function App() {
   const slotFor = (w, d) => {
     if (d.mode === "move") {
       const x = Math.min(COLS - w.w, Math.max(0, Math.round((w.x * (cw + GAP) + d.dx) / (cw + GAP))));
-      const y = Math.max(0, Math.round((w.y * (ROW + GAP) + d.dy) / (ROW + GAP)));
+      const y = Math.max(0, snap(w.y + d.dy / (ROW + GAP)));
       return { ...w, x, y };
     }
     const nw = Math.min(COLS - w.x, Math.max(1, Math.round((w.w * (cw + GAP) + d.dx) / (cw + GAP))));
-    const nh = Math.max(1, Math.round((w.h * (ROW + GAP) + d.dy) / (ROW + GAP)));
+    const nh = Math.min(MAX_H, Math.max(1, snap(w.h + d.dy / (ROW + GAP))));
     return { ...w, w: nw, h: nh };
   };
 
@@ -232,15 +273,27 @@ function App() {
     const w = widgets.find((x) => x.id === drag.id);
     const s = slotFor(w, drag);
     setDrag(null);
-    const blocked = widgets.some((o) => o.id !== w.id && overlaps(s, o));
-    if (blocked || (s.x === w.x && s.y === w.y && s.w === w.w && s.h === w.h)) return;
-    setWidgets(widgets.map((x) => (x.id === w.id ? s : x)));
-    await api("/widgets/" + w.id, "PUT", s);
+    if (s.x === w.x && s.y === w.y && s.w === w.w && s.h === w.h) return;
+    await applyLayout(widgets, settle(widgets, s, w));
+  };
+
+  // Double-clicking the resize corner asks the widget how tall its content is (see app/sdk.js).
+  const fit = (w) => editing !== w.id && post(w.id, { type: "fit" });
+  const fitTo = useRef();
+  fitTo.current = (w, content) => {
+    const frame = frames.current[w.id];
+    if (!(content > 0) || !frame?.offsetHeight) return;
+    const chrome = frame.parentElement.offsetHeight - frame.offsetHeight; // title bar, notices, borders
+    const h = Math.min(MAX_H, Math.max(1, Math.ceil((content + chrome + GAP) / (ROW + GAP) / STEP) * STEP));
+    if (h !== w.h) applyLayout(latest.current, settle(latest.current, { ...w, h }, w));
   };
 
   const dragged = drag && widgets.find((w) => w.id === drag.id);
   const slot = dragged && slotFor(dragged, drag);
-  const slotOk = slot && !widgets.some((o) => o.id !== slot.id && overlaps(slot, o));
+  // While dragging, show where everything will end up.
+  const preview = slot ? settle(widgets, slot, dragged) : widgets;
+  const placed = Object.fromEntries(preview.map((w) => [w.id, w]));
+  const bottom = Math.max(slot ? slot.y + slot.h : 0, ...preview.map((w) => w.y + w.h));
 
   return html`
     <header>
@@ -258,12 +311,12 @@ function App() {
     <div class="body">
     <main>
     <div class=${"grid" + (drag ? " is-dragging" : "") + (compact ? " compact" : "")} ref=${gridRef}
-         style=${css({ height: compact ? stacked.height : rows * (ROW + GAP) })}
-         onPointerMove=${move} onPointerUp=${end}>
-      ${slot && slotOk && html`<div class="ghost-slot" style=${css(px(slot))}></div>`}
+         style=${css({ height: compact ? stacked.height : (bottom + (drag ? 1 : 0)) * (ROW + GAP) })}
+         onPointerMove=${move} onPointerUp=${end} onPointerCancel=${() => setDrag(null)}>
+      ${slot && html`<div class="ghost-slot" style=${css(px(placed[slot.id]))}></div>`}
       ${widgets.map((w) => {
         const isDrag = drag && drag.id === w.id;
-        const style = compact ? { ...stacked.pos[w.id] } : px(w);
+        const style = compact ? { ...stacked.pos[w.id] } : px(isDrag ? w : placed[w.id]);
         if (isDrag && drag.mode === "move") { style.left += drag.dx; style.top += drag.dy; }
         if (isDrag && drag.mode === "resize") {
           style.width = Math.max(cw, style.width + drag.dx);
@@ -304,7 +357,8 @@ function App() {
                     title=${w.title}
                     ref=${(el) => { if (el) frames.current[w.id] = el; }}
                     onLoad=${(e) => onFrameLoad(w.id, fk, e.currentTarget)}></iframe>
-            ${!compact && html`<div class="resize" onPointerDown=${(e) => start(e, w, "resize")}></div>`}
+            ${!compact && html`<div class="resize" title="Drag to resize. Double-click to fit the content."
+                 onPointerDown=${(e) => start(e, w, "resize")} onDblClick=${() => fit(w)}></div>`}
           </div>`;
       })}
     </div>

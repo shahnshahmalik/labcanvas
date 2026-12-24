@@ -1,0 +1,27 @@
+{
+  "name": "Cadmium",
+  "description": "Minimal white: near-black ink, hairline cards, mono labels, pill buttons and one orange accent over a fading dot grid.",
+  "vars": {
+    "--scheme": "light",
+    "--bg": "#ffffff",
+    "--card": "#ffffff",
+    "--surface": "#f8f7f5",
+    "--border": "#e4e2e0",
+    "--text": "#17161a",
+    "--muted": "#6f6d75",
+    "--accent": "#c2470a",
+    "--accent-2": "#f26f21",
+    "--accent-text": "#ffffff",
+    "--danger": "#c1262d",
+    "--warning": "#9a6700",
+    "--success": "#1f8056",
+    "--radius": "6px",
+    "--button-radius": "999px",
+    "--font": "'Geist', system-ui, -apple-system, 'Segoe UI', sans-serif",
+    "--label-font": "'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace",
+    "--shadow": "none",
+    "--overlay": "rgb(23 22 26 / 30%)",
+    "--frame": "linear-gradient(var(--border), var(--border))",
+    "--backdrop": "linear-gradient(rgb(255 255 255 / 0%), #ffffff 460px), radial-gradient(circle, rgb(255 255 255 / 0%) 1px, #ffffff 1.5px) 0 0 / 20px 20px, linear-gradient(90deg, #c9c7cc 45%, #f26f21)"
+  }
+}

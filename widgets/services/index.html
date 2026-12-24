@@ -1,7 +1,7 @@
 <style>
   .group { margin: 4px 0 10px; }
   .group h4 { margin: 0 0 6px; font: 11px var(--label-font); text-transform: var(--label-case); letter-spacing: var(--label-tracking); color: var(--muted); font-weight: normal; }
-  .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(var(--tile, 150px), 1fr)); gap: 8px; }
+  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(var(--tile, 150px), 1fr)); gap: 8px; }
   .tile { position: relative; display: flex; align-items: center; gap: 10px; padding: 9px 10px; cursor: pointer;
     background: var(--surface); border: 1px solid transparent; border-radius: calc(var(--radius) * .6); clip-path: var(--control-clip);
     transition: border-color .15s, transform .15s; min-width: 0; }

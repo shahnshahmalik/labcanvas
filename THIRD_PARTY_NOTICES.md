@@ -10,6 +10,7 @@ components, each under its own license:
 | [Space Grotesk](https://github.com/floriankarsten/space-grotesk) | `static/fonts/` | SIL OFL 1.1, [text](static/fonts/licenses/SpaceGrotesk-OFL.txt) |
 | [Chakra Petch](https://github.com/m4rc1e/Chakra-Petch) | `static/fonts/` | SIL OFL 1.1, [text](static/fonts/licenses/ChakraPetch-OFL.txt) |
 | [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono) | `static/fonts/` | SIL OFL 1.1, [text](static/fonts/licenses/JetBrainsMono-OFL.txt) |
+| [Geist](https://github.com/vercel/geist-font) | `static/fonts/` | SIL OFL 1.1, [text](static/fonts/licenses/Geist-OFL.txt) |
 
 Python dependencies (FastAPI, Uvicorn, HTTPX, Anthropic SDK, psutil) are installed from PyPI at
 build time and are not redistributed in this repository.

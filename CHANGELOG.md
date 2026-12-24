@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Grid: heights now snap to quarter rows, neighbours move out of the way instead of blocking a resize,
+  and gaps close by themselves. Double-click a widget's corner to fit it to its content. Existing
+  layouts are kept, except that vertical gaps close the first time you open the dashboard.
+- Fix: widgets in short cards were pushed down and cut off. Services, Processor, Memory and CPU
+  temperature now use the full width of their card.
+- New theme: **Cadmium**, minimal white with hairline cards, mono labels and one orange accent, set in the bundled Geist font.
+  Themes can set a separate button radius with `--button-radius`.
 - Works on phones: widgets stack in one or two columns, the assistant opens full screen and touch
   scrolling no longer starts a drag. Your desktop layout is unchanged.
 - New app icon and favicon. LabCanvas is now an installable app (PWA) with an offline page when the

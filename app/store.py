@@ -148,9 +148,10 @@ def validate_manifest(m: dict, type_id: str) -> dict:
             props[k]["options"] = [str(o) for o in p.get("options", [])][:50]
     size = m.get("size") or {}
     try:
-        w, h = int(size.get("w", 3)), int(size.get("h", 2))
-    except (TypeError, ValueError):
-        raise StoreError("size.w and size.h must be integers")
+        w, h = int(size.get("w", 3)), round(float(size.get("h", 2)) * 4) / 4  # height in quarter rows
+        h = int(h) if h == int(h) else h
+    except (TypeError, ValueError, OverflowError):
+        raise StoreError("size.w and size.h must be numbers")
     # Optional package metadata, shown in the picker and kept when exporting/publishing.
     meta = {k: str(m[k])[:200] for k in ("author", "version", "homepage", "license") if isinstance(m.get(k), (str, int, float))}
     if "homepage" in meta and not re.match(r"^https?://", meta["homepage"]):
@@ -287,9 +288,12 @@ def overlaps(a, b):
 
 
 def check_rect(r):
-    for k in ("x", "y", "w", "h"):
+    for k in ("x", "w"):
         if not isinstance(r.get(k), int) or isinstance(r.get(k), bool):
             raise StoreError(f"{k} must be an integer")
+    for k in ("y", "h"):  # quarter rows
+        if not isinstance(r.get(k), (int, float)) or isinstance(r.get(k), bool) or r[k] % 0.25:
+            raise StoreError(f"{k} must be a multiple of 0.25")
     if r["x"] < 0 or r["y"] < 0 or r["w"] < 1 or r["h"] < 1 or r["h"] > 20 or r["y"] > MAX_ROWS:
         raise StoreError("position out of range (x,y >= 0; w >= 1; 1 <= h <= 20)")
     if r["x"] + r["w"] > COLS:
@@ -349,6 +353,14 @@ def update_widget(c, wid, title=None, rect=None, config=None, check_overlap=True
               (new["title"], new["x"], new["y"], new["w"], new["h"], json.dumps(config if config is not None else old_cfg), wid))
     c.commit()
     return row_to_widget(c, get_widget_row(c, wid))
+
+
+def save_layout(c, rects: list[dict]):
+    """Move/resize several widgets in one go. Widgets deleted in the meantime are skipped."""
+    for r in rects:
+        check_rect(r)
+    c.executemany("UPDATE widgets SET x=:x, y=:y, w=:w, h=:h WHERE id=:id", rects)
+    c.commit()
 
 
 def delete_widget(c, wid):

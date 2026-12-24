@@ -24,7 +24,7 @@ running safely in a sandbox. Made for the homelab: light enough for a Raspberry 
   homepage-style services launcher with up/down status.
 - **Sandboxed by design.** Every widget runs in an isolated iframe with no network access of its
   own. It can only reach the hosts, secrets and server features *you* approve, through a proxy.
-- **Themes are just files.** Four built in (Neon Grid, Midnight, Paper, Ember), each a small JSON
+- **Themes are just files.** Five built in (Neon Grid, Midnight, Paper, Ember, Cadmium), each a small JSON
   file of design tokens you can copy and edit, or let the AI design one for you.
 - **A widget ecosystem.** Install widgets from any GitHub repo, or download a widget you made as a
   `.zip` and publish it for others.
@@ -212,6 +212,6 @@ refresh are all you need.
 
 ## License
 
-[MIT](LICENSE). Bundled third-party components (Preact, htm, the Space Grotesk, Chakra Petch and
+[MIT](LICENSE). Bundled third-party components (Preact, htm, the Space Grotesk, Chakra Petch, Geist and
 JetBrains Mono fonts) keep their own licenses; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 Service icons come from [dashboard-icons](https://github.com/homarr-labs/dashboard-icons).

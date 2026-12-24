@@ -23,6 +23,26 @@
     if (theme && theme["--scheme"]) root.colorScheme = theme["--scheme"];
   };
 
+  // Natural height of the content: let height:100% layouts collapse for one synchronous measurement.
+  const contentHeight = () => {
+    const undo = [];
+    const set = (el, prop, value) => {
+      undo.push([el, prop, el.style.getPropertyValue(prop), el.style.getPropertyPriority(prop)]);
+      el.style.setProperty(prop, value, "important");
+    };
+    set(document.documentElement, "height", "auto");
+    set(document.body, "height", "auto");
+    set(document.body, "min-height", "0");
+    for (const t of document.querySelectorAll("textarea")) {
+      set(t, "flex", "none");
+      set(t, "height", "0");
+      set(t, "height", t.scrollHeight + "px");
+    }
+    const height = Math.ceil(document.body.getBoundingClientRect().height);
+    for (const [el, prop, value, priority] of undo.reverse()) el.style.setProperty(prop, value, priority);
+    return height;
+  };
+
   addEventListener("message", (e) => {
     if (e.source !== parentWin) return;
     const m = e.data;
@@ -32,6 +52,8 @@
       if (!p) return;
       pending.delete(m.id);
       m.ok ? p.resolve(m.result) : p.reject(new Error(m.error || "request failed"));
+    } else if (m.type === "fit") {
+      send({ type: "size", payload: { height: contentHeight() } });
     } else if (m.type === "init" || m.type === "update") {
       state = { ...state, ...m.payload };
       applyTheme(state.theme);

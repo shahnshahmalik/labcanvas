@@ -1,7 +1,7 @@
 {
   "name": "Clock",
   "description": "Current time and date. No network access.",
-  "size": { "w": 3, "h": 2 },
+  "size": { "w": 3, "h": 1.75 },
   "permissions": { "hosts": [], "secrets": [] },
   "props": {
     "timezone": { "type": "string", "label": "Time zone (IANA, blank = local)", "default": "" },

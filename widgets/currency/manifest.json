@@ -1,7 +1,7 @@
 {
   "name": "Exchange rates",
   "description": "Daily reference exchange rates from the European Central Bank via Frankfurter (no API key).",
-  "size": { "w": 3, "h": 3 },
+  "size": { "w": 3, "h": 2.75 },
   "permissions": { "hosts": ["api.frankfurter.dev"], "secrets": [] },
   "props": {
     "base": { "type": "select", "label": "Base currency", "options": ["EUR", "USD", "GBP", "CHF", "JPY", "INR", "CAD", "AUD"], "default": "EUR" },

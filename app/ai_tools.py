@@ -13,9 +13,9 @@ from .store import StoreError
 
 RECT_PROPS = {
     "x": {"type": "integer", "description": "Column 0-11"},
-    "y": {"type": "integer", "description": "Row, 0 = top"},
+    "y": {"type": "number", "description": "Row, 0 = top; multiples of 0.25"},
     "w": {"type": "integer", "description": "Width in columns 1-12"},
-    "h": {"type": "integer", "description": "Height in rows 1-20 (80px each)"},
+    "h": {"type": "number", "description": "Height in rows 1-20 (80px each); multiples of 0.25"},
 }
 
 TOOLS = [
@@ -41,7 +41,7 @@ TOOLS = [
                 "id": {"type": "string", "description": "lowercase-with-dashes, e.g. 'crypto-ticker'"},
                 "name": {"type": "string"},
                 "description": {"type": "string"},
-                "size": {"type": "object", "properties": {"w": {"type": "integer"}, "h": {"type": "integer"}},
+                "size": {"type": "object", "properties": {"w": {"type": "integer"}, "h": {"type": "number"}},
                          "description": "Default size in grid cells"},
                 "hosts": {"type": "array", "items": {"type": "string"},
                           "description": "Hosts the widget fetches from, e.g. ['api.coingecko.com']"},

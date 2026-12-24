@@ -15,6 +15,7 @@
     "--warning": "#ffb35a",
     "--success": "#5ad48a",
     "--radius": "12px",
+    "--button-radius": "calc(var(--radius) / 1.6667)",
     "--font": "system-ui, -apple-system, 'Segoe UI', sans-serif",
     "--shadow": "0 1px 3px rgb(0 0 0 / 40%)",
     "--overlay": "rgb(0 0 0 / 60%)",
