@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.1
+
+- Cadmium theme: widget cards have a soft drop shadow.
+
 ## 0.3.0
 
 - Grid: heights now snap to quarter rows, neighbours move out of the way instead of blocking a resize,
