@@ -228,22 +228,33 @@ function EditChat({ wid, getDraft, errors, onDraft }) {
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("");
+  const [loaded, setLoaded] = useState(false);
   const listRef = useRef(), abort = useRef(null);
+  // The conversation is stored on the server, so it survives reloads and works across devices.
+  useEffect(() => {
+    api(`/widgets/${wid}/edit-chat`).then(setMsgs)
+      .catch((e) => setMsgs([{ role: "error", text: `Couldn't load the conversation: ${e.message}` }]))
+      .finally(() => setLoaded(true));
+  }, [wid]);
+  const clear = async () => {
+    if (!confirm("Start a new conversation? This deletes the current one. Your code stays as it is.")) return;
+    try { await api(`/widgets/${wid}/edit-chat`, "DELETE"); setMsgs([]); }
+    catch (e) { setMsgs((m) => [...m, { role: "error", text: e.message }]); }
+  };
   useEffect(() => { listRef.current && (listRef.current.scrollTop = listRef.current.scrollHeight); }, [msgs, status]);
 
   const send = async (e) => {
     e?.preventDefault();
     const text = input.trim();
-    if (!text || busy) return;
+    if (!text || busy || !loaded) return;
     const d = getDraft();
     if (!d.manifest.ok) { setMsgs((m) => [...m, { role: "error", text: `Fix ${d.manifest.error} first.` }]); return; }
-    const history = msgs.filter((m) => m.role === "user" || m.role === "assistant").map(({ role, text }) => ({ role, text }));
     let list = [...msgs, { role: "user", text }], live = null;
     const push = (m) => { list = [...list, m]; setMsgs(list); return list.length - 1; };
     setMsgs(list); setInput(""); setBusy(true); setStatus("Thinking…");
     abort.current = new AbortController();
     try {
-      await streamPost(`/widgets/${wid}/edit-chat`, { message: text, history, manifest: d.manifest.value, code: d.code, errors }, (ev) => {
+      await streamPost(`/widgets/${wid}/edit-chat`, { message: text, manifest: d.manifest.value, code: d.code, errors }, (ev) => {
         if (ev.type === "text") {
           if (live === null) live = push({ role: "assistant", text: "" });
           list = list.map((m, i) => (i === live ? { ...m, text: m.text + ev.text } : m));
@@ -260,9 +271,9 @@ function EditChat({ wid, getDraft, errors, onDraft }) {
 
   return html`<aside class="edit-chat framed" aria-label="Edit with AI">
     <div class="chat-head"><b>Edit with AI</b><span class="spacer"></span>
-      <button class="ghost" title="Clear conversation" disabled=${busy} onClick=${() => setMsgs([])}>New</button></div>
+      <button class="ghost" title="Start a new conversation" disabled=${busy || !msgs.length} onClick=${clear}>New</button></div>
     <div class="chat-list" ref=${listRef}>
-      ${msgs.length === 0 && html`<div class="muted small chat-empty">Describe the change you want. The assistant edits the code on the left; preview it, then save. For example:<br />
+      ${loaded && msgs.length === 0 && html`<div class="muted small chat-empty">Describe the change you want. The assistant edits the code on the left; preview it, then save. For example:<br />
         “Make the numbers bigger and use the accent color”<br />
         “Add a setting to choose the refresh interval”<br />
         “Show a small chart of the last hour”</div>`}
@@ -275,7 +286,7 @@ function EditChat({ wid, getDraft, errors, onDraft }) {
       <textarea rows="3" placeholder="What should change?" value=${input} disabled=${busy}
         onInput=${(e) => setInput(e.currentTarget.value)} onKeyDown=${(e) => { if (e.key === "Enter" && !e.shiftKey) send(e); }}></textarea>
       ${busy ? html`<button type="button" class="ghost" onClick=${() => abort.current?.abort()}>Stop</button>`
-             : html`<button type="submit" disabled=${!input.trim()}>Send</button>`}
+             : html`<button type="submit" disabled=${!loaded || !input.trim()}>Send</button>`}
     </form>
   </aside>`;
 }

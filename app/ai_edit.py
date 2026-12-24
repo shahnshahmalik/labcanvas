@@ -1,8 +1,9 @@
 """AI chat for the widget editor.
 
-Stateless on the server: the page sends the prior conversation as plain text plus the current
-draft (manifest + code) with every message. Tools edit that draft in memory and each change is
-streamed back as a "draft" event; nothing is saved until the user presses Save.
+The conversation is stored per widget (edit_messages), so it can be continued after a reload or
+from another device. The page sends the current draft (manifest + code) with every message. Tools
+edit that draft in memory and each change is streamed back as a "draft" event; the widget itself
+isn't changed until the user presses Save.
 """
 
 import asyncio
@@ -15,7 +16,8 @@ from .store import StoreError
 
 EDIT_PROMPT = (Path(__file__).parent / "prompt_edit.md").read_text() + "\n\n" + ai.WIDGET_GUIDE
 MAX_ROUNDS = 12
-MAX_HISTORY = 30  # prior user/assistant messages kept (text only)
+MAX_HISTORY = 30  # prior user/assistant messages sent to the model (text only)
+MAX_STORED = 200  # messages kept per widget, including tool and error lines
 _lock = asyncio.Lock()
 
 EDIT_TOOLS = [
@@ -110,7 +112,38 @@ def _user_turn(message: str, draft: dict, errors: list[str]) -> str:
     return "\n".join(parts)
 
 
-async def edit_chat(wid: str, history: list[dict], draft: dict, message: str, errors: list[str]):
+def load_history(c, wid: str) -> list[dict]:
+    """What the editor shows: {"role": user|assistant|tool|error, ...}, oldest first."""
+    return [json.loads(r["data"]) for r in c.execute("SELECT data FROM edit_messages WHERE wid=? ORDER BY id", (wid,))]
+
+
+def clear_history(c, wid: str):
+    c.execute("DELETE FROM edit_messages WHERE wid=?", (wid,))
+    c.commit()
+
+
+def _append(wid: str, msg: dict):
+    with closing(store.db()) as c:
+        # The widget may have been removed while the model was answering.
+        c.execute("INSERT INTO edit_messages (wid, data) SELECT ?, ? WHERE EXISTS (SELECT 1 FROM widgets WHERE id=?)",
+                  (wid, json.dumps(msg), wid))
+        c.execute("DELETE FROM edit_messages WHERE wid=? AND id NOT IN "
+                  "(SELECT id FROM edit_messages WHERE wid=? ORDER BY id DESC LIMIT ?)", (wid, wid, MAX_STORED))
+        c.commit()
+
+
+def _model_rows(history: list[dict]) -> list[dict]:
+    rows = []
+    for h in [h for h in history if h["role"] in ("user", "assistant") and h.get("text")][-MAX_HISTORY:]:
+        text = h["text"][:8000]
+        if h["role"] == "user":
+            rows.append({"role": "user", "text": text})
+        elif rows:  # the conversation sent to the model must start with a user message
+            rows.append({"role": "assistant", "text": text, "tool_calls": []})
+    return rows
+
+
+async def edit_chat(wid: str, draft: dict, message: str, errors: list[str]):
     """Async generator of events: text, tool_start, tool, draft, error, done."""
     if _lock.locked():
         yield {"type": "error", "message": "The editor assistant is busy with another request."}
@@ -120,55 +153,73 @@ async def edit_chat(wid: str, history: list[dict], draft: dict, message: str, er
             store.get_widget_row(c, wid)
             cfg = ai.get_config(c)
             key = store.get_setting(c, f"ai_key:{cfg['provider']}")
+            history = load_history(c, wid)
         if cfg["provider"] != "ollama" and not key:
             yield {"type": "error", "message": "Add an API key in the assistant's settings on the dashboard first."}
             return
 
-        rows = []
-        for h in (history or [])[-MAX_HISTORY:]:
-            role, text = h.get("role"), str(h.get("text") or "")[:8000]
-            if role in ("user", "assistant") and text:
-                rows.append({"role": role, "text": text, "tool_calls": []} if role == "assistant" else {"role": "user", "text": text})
-        rows.append({"role": "user", "text": _user_turn(message, draft, errors)})
+        rows = _model_rows(history) + [{"role": "user", "text": _user_turn(message, draft, errors)}]
+        _append(wid, {"role": "user", "text": message})
+        text = ""  # assistant text streamed but not stored yet
+        try:
+            async for ev in _run(cfg, key, rows, draft):
+                if ev["type"] == "text":
+                    text += ev["text"]
+                elif ev["type"] == "retry":
+                    text = ""
+                elif ev["type"] in ("tool_start", "tool", "error"):
+                    if text.strip():
+                        _append(wid, {"role": "assistant", "text": text})
+                    text = ""
+                    if ev["type"] == "tool":
+                        _append(wid, {"role": "tool", "ok": ev["ok"], "summary": ev["summary"]})
+                    elif ev["type"] == "error":
+                        _append(wid, {"role": "error", "text": ev["message"]})
+                yield ev
+        finally:  # also when the user presses Stop or closes the page
+            if text.strip():
+                _append(wid, {"role": "assistant", "text": text})
 
-        turn = ai._anthropic_turn if cfg["provider"] == "anthropic" else ai._openai_turn
-        for _ in range(MAX_ROUNDS):
-            final = None
+
+async def _run(cfg: dict, key: str | None, rows: list[dict], draft: dict):
+    turn = ai._anthropic_turn if cfg["provider"] == "anthropic" else ai._openai_turn
+    for _ in range(MAX_ROUNDS):
+        final = None
+        try:
+            async for ev in turn(cfg, key, rows, system=EDIT_PROMPT, tool_defs=EDIT_TOOLS):
+                if ev["type"] == "_final":
+                    final = ev
+                else:
+                    yield ev
+        except ai.AIError as e:
+            yield {"type": "error", "message": str(e)}
+            break
+        row = final["row"]
+        rows.append(row)
+        if final["stop"] == "refusal":
+            yield {"type": "error", "message": "The model declined this request."}
+            break
+        if final["stop"] == "truncated":
+            yield {"type": "error", "message": "The response was cut off before the edit was complete. Try a smaller change."}
+            break
+        if not row["tool_calls"]:
+            break
+        results, changed = [], False
+        for call in row["tool_calls"]:
             try:
-                async for ev in turn(cfg, key, rows, system=EDIT_PROMPT, tool_defs=EDIT_TOOLS):
-                    if ev["type"] == "_final":
-                        final = ev
-                    else:
-                        yield ev
-            except ai.AIError as e:
-                yield {"type": "error", "message": str(e)}
-                break
-            row = final["row"]
-            rows.append(row)
-            if final["stop"] == "refusal":
-                yield {"type": "error", "message": "The model declined this request."}
-                break
-            if final["stop"] == "truncated":
-                yield {"type": "error", "message": "The response was cut off before the edit was complete. Try a smaller change."}
-                break
-            if not row["tool_calls"]:
-                break
-            results, changed = [], False
-            for call in row["tool_calls"]:
-                try:
-                    if isinstance(call["args"], dict) and "__invalid_json__" in call["args"]:
-                        raise StoreError("tool arguments were not valid JSON")
-                    content, summary = apply_tool(call["name"], call["args"], draft)
-                    changed = True
-                    res = {"id": call["id"], "name": call["name"], "content": content}
-                    yield {"type": "tool", "name": call["name"], "ok": True, "summary": summary}
-                except StoreError as e:
-                    res = {"id": call["id"], "name": call["name"], "content": f"Error: {e}", "is_error": True}
-                    yield {"type": "tool", "name": call["name"], "ok": False, "summary": str(e)}
-                results.append(res)
-            rows.append({"role": "tool", "results": results})
-            if changed:
-                yield {"type": "draft", "manifest": draft["manifest"], "code": draft["code"]}
-        else:
-            yield {"type": "error", "message": f"Stopped after {MAX_ROUNDS} steps."}
-        yield {"type": "done"}
+                if isinstance(call["args"], dict) and "__invalid_json__" in call["args"]:
+                    raise StoreError("tool arguments were not valid JSON")
+                content, summary = apply_tool(call["name"], call["args"], draft)
+                changed = True
+                res = {"id": call["id"], "name": call["name"], "content": content}
+                yield {"type": "tool", "name": call["name"], "ok": True, "summary": summary}
+            except StoreError as e:
+                res = {"id": call["id"], "name": call["name"], "content": f"Error: {e}", "is_error": True}
+                yield {"type": "tool", "name": call["name"], "ok": False, "summary": str(e)}
+            results.append(res)
+        rows.append({"role": "tool", "results": results})
+        if changed:
+            yield {"type": "draft", "manifest": draft["manifest"], "code": draft["code"]}
+    else:
+        yield {"type": "error", "message": f"Stopped after {MAX_ROUNDS} steps."}
+    yield {"type": "done"}

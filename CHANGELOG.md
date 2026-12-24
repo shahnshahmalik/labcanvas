@@ -6,6 +6,8 @@
   scrolling no longer starts a drag. Your desktop layout is unchanged.
 - New app icon and favicon. LabCanvas is now an installable app (PWA) with an offline page when the
   server can't be reached. Installing needs https:// (or localhost).
+- The widget editor's AI chat is saved per widget, so you can come back later, or from another
+  device, and keep refining. **New** starts over.
 
 ## 0.2.0
 

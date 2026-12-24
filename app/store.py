@@ -91,6 +91,10 @@ def migrate():
             CREATE TABLE IF NOT EXISTS chat_messages (
               id INTEGER PRIMARY KEY AUTOINCREMENT, data TEXT NOT NULL,
               created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+            CREATE TABLE IF NOT EXISTS edit_messages (
+              id INTEGER PRIMARY KEY AUTOINCREMENT, wid TEXT NOT NULL, data TEXT NOT NULL,
+              created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+            CREATE INDEX IF NOT EXISTS edit_messages_wid ON edit_messages (wid, id);
             """
         )
         if "grants" not in _cols(c, "widgets"):
@@ -350,6 +354,7 @@ def update_widget(c, wid, title=None, rect=None, config=None, check_overlap=True
 def delete_widget(c, wid):
     c.execute("DELETE FROM widgets WHERE id=?", (wid,))
     c.execute("DELETE FROM widget_storage WHERE wid=?", (wid,))
+    c.execute("DELETE FROM edit_messages WHERE wid=?", (wid,))
     c.commit()
 
 

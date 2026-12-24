@@ -385,10 +385,24 @@ def save_widget_source(wid: str, body: SourceIn):
 
 class EditChatIn(BaseModel):
     message: str = Field(min_length=1, max_length=8000)
-    history: list[dict] = []
     manifest: dict
     code: str = Field(max_length=store.MAX_CODE)
     errors: list[str] = []
+
+
+@app.get("/api/widgets/{wid}/edit-chat")
+def widget_edit_history(wid: str):
+    with closing(db()) as c:
+        store.get_widget_row(c, wid)
+        return ai_edit.load_history(c, wid)
+
+
+@app.delete("/api/widgets/{wid}/edit-chat")
+def widget_edit_clear(wid: str):
+    with closing(db()) as c:
+        store.get_widget_row(c, wid)
+        ai_edit.clear_history(c, wid)
+    return {"ok": True}
 
 
 @app.post("/api/widgets/{wid}/edit-chat")
@@ -398,7 +412,7 @@ async def widget_edit_chat(wid: str, body: EditChatIn):
     draft = {"manifest": body.manifest, "code": body.code, "type_id": json.loads(row["config"]).get("type")}
 
     async def events():
-        async for ev in ai_edit.edit_chat(wid, body.history, draft, body.message, [str(e) for e in body.errors]):
+        async for ev in ai_edit.edit_chat(wid, draft, body.message, [str(e) for e in body.errors]):
             yield f"data: {json.dumps(ev)}\n\n"
 
     return StreamingResponse(events(), media_type="text/event-stream",
