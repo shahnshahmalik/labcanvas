@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.0
 
 - Grid: heights now snap to quarter rows, neighbours move out of the way instead of blocking a resize,
   and gaps close by themselves. Double-click a widget's corner to fit it to its content. Existing
