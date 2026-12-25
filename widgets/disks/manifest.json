@@ -4,7 +4,7 @@
   "size": { "w": 3, "h": 3 },
   "permissions": { "capabilities": ["system"] },
   "props": {
-    "hide": { "type": "string", "label": "Hide mounts (comma-separated)", "default": "" },
+    "hide": { "type": "string", "label": "Hide drives (comma-separated)", "default": "" },
     "interval": { "type": "number", "label": "Update every (seconds)", "default": 5 }
   }
 }

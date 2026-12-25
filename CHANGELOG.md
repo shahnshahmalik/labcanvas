@@ -26,6 +26,8 @@ New:
 - **Plugins for everything.** Install themes, scripts and other tasks from GitHub, not only widgets. LabCanvas warns
   you before anything is installed or updated, and scripts and tasks stay off until you review them. What you made can be
   downloaded as a plugin too.
+- **All your drives in Docker.** Share a folder of each drive under `/drives/<name>` and the Disks widget shows it by
+  that name. If only LabCanvas's own drive is visible, the widget now says so. `LABCANVAS_DISK_PATHS` still works.
 - The assistant can write tasks and scripts. It can't turn them on, run them or install plugins.
 - For widget authors: `hosted.data()`, `hosted.containers()`, `hosted.logs()`, and `hosted.every()`,
   which pauses while the page is hidden.
