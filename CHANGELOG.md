@@ -21,6 +21,8 @@
   which pauses while the page is hidden.
 - Widgets, scripts and tasks can send a `Cookie` header to the hosts you allowed, for apps that sign in with one.
 - Fixed: headers, which can contain secrets, were sent along when a site redirected to another port of the same host.
+- **All your drives in Docker.** Share a folder of each drive under `/drives/<name>` and the Disks widget shows it by
+  that name. If only LabCanvas's own drive is visible, the widget now says so. `LABCANVAS_DISK_PATHS` still works.
 - Removing a widget now keeps its stored data until the history no longer needs it (*Clear history*
   deletes it right away).
 

@@ -13,12 +13,13 @@ services:
       - labcanvas-data:/data
       - labcanvas-helper:/run/labcanvas   # how it reaches the helper below
       - labcanvas-scripts:/run/labcanvas-scripts   # and the script runner
-      # Optional: let the Disks widget see host drives (read-only), then list them below.
-      # - /:/hostfs:ro
+      # Optional: show your drives in the Disks widget, one line for each. Any folder on the drive will do,
+      # so pick an empty one. The name after /drives/ is the name you'll see.
+      # - /mnt:/drives/System:ro
+      # - /mnt/usb/lost+found:/drives/USB:ro
     # environment:
     #   LABCANVAS_PASSWORD: choose-a-long-one   # otherwise you choose it on the first visit
     #   LABCANVAS_AUTH: "off"                   # only behind a proxy that has its own login
-    #   LABCANVAS_DISK_PATHS: /hostfs
     hostname: homelab   # shown by the System info widget
 
   # Optional. The only part that may talk to Docker: it can list containers and read their logs,

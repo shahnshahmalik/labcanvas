@@ -18,15 +18,16 @@
       try {
         const s = await h.system();
         const hide = String(h.props.hide || "").split(",").map((x) => x.trim()).filter(Boolean);
-        const disks = s.disks.filter((d) => !hide.includes(d.mount));
-        if (!disks.length) { out.innerHTML = '<span class="muted">No drives visible. In Docker, mount the drives you want to see.</span>'; return; }
+        const disks = s.disks.filter((d) => !hide.includes(d.mount) && !hide.includes(d.name));
+        if (!disks.length) { out.innerHTML = '<span class="muted">No drives visible. In Docker, share the drives you want to see: look for “Show host drives” in the README.</span>'; return; }
         const rate = (b) => (b == null ? "–" : h.formatBytes(b) + "/s");
         out.className = "";
         out.innerHTML = disks.map((d) => `<div class="disk" title="${esc(d.device)} ${esc(d.fstype)}">
-            <div class="line"><span class="mount">${esc(d.mount)}</span><span class="muted">${h.formatBytes(d.used)} / ${h.formatBytes(d.total)}</span></div>
+            <div class="line"><span class="mount">${esc(d.name)}</span><span class="muted">${h.formatBytes(d.used)} / ${h.formatBytes(d.total)}</span></div>
             <div class="bar"><i class="${level(d.percent)}" style="width:${d.percent}%"></i></div>
             <div class="line muted"><span>${d.percent.toFixed(0)}% used</span><span>${h.formatBytes(d.free)} free</span></div></div>`).join("") +
-          `<div class="io muted"><span>▼ read ${rate(s.io.read_bps)}</span><span>▲ write ${rate(s.io.write_bps)}</span></div>`;
+          `<div class="io muted"><span>▼ read ${rate(s.io.read_bps)}</span><span>▲ write ${rate(s.io.write_bps)}</span></div>` +
+          (s.disks_partial ? '<div class="io muted">Only the drive with LabCanvas\'s data. To see others, look for “Show host drives” in the README.</div>' : "");
       } catch (e) { out.innerHTML = `<span class="error">${esc(e.message)}</span>`; }
     }
     const start = () => { clearInterval(timer); tick(); timer = setInterval(tick, Math.max(2, Number(h.props.interval) || 5) * 1000); };
