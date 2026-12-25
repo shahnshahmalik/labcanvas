@@ -33,7 +33,8 @@ SLOW = 900  # Docker can take minutes to delete gigabytes
 
 # Tags people give to images they want to go back to, e.g. app:rollback-1.2 or app:pre-3f2a1c.
 PROTECTED = re.compile(r"(^|[-_.])(rollback|pre|previous|prev|backup|bak|keep|old|stable|saved?)([-_.\d]|$)", re.I)
-ROTATED = re.compile(r"(\.\d{1,4}|[-.]\d{8}(-\d+)?|\.(gz|xz|bz2|zst))$")
+ROTATED = re.compile(r"([-.]\d{8}(-\d+)?|\.(gz|xz|bz2|zst))$")
+NUMBERED = re.compile(r"\.\d{1,4}$")
 JOURNAL = re.compile(r"(@.+\.journal|\.journal~)$")
 
 _lock = threading.Lock()
@@ -108,13 +109,21 @@ def _build_cache(before: float):
     return [{"target": "build-cache", "id": "build-cache", "label": f"Docker build cache ({len(old)} entries)", "size": size}], []
 
 
+def _is_old_log(name: str, folder: set[str]) -> bool:
+    """syslog.1 only counts next to a syslog: Samba's log.192.168.1.20 is a log in use."""
+    if m := NUMBERED.search(name):
+        return name[:m.start()] in folder
+    return bool(ROTATED.search(name) or JOURNAL.search(name))
+
+
 def _log_files(before: float):
     """Yields (path below LOGS, size, open directory, name). Never follows a link."""
     for folder, _, files, fd in os.fwalk(LOGS, follow_symlinks=False):
         if not os.access(".", os.W_OK, dir_fd=fd):
             continue
+        names = set(files)
         for name in files:
-            if not (ROTATED.search(name) or JOURNAL.search(name)):
+            if not _is_old_log(name, names):
                 continue
             try:
                 s = os.stat(name, dir_fd=fd, follow_symlinks=False)

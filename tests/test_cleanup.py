@@ -167,8 +167,9 @@ class CleanupTest(AppTest):
 
     def test_logs(self):
         gone = [self.file(n) for n in ("syslog.1", "syslog.2.gz", "app-20250101", "app.log-20250101.gz", "journal/abc/system@0-1.journal")]
-        stay = [self.file(n) for n in ("syslog", "app.log", "notes.txt", "data.db", "journal/abc/system.journal")]
-        stay += [self.file("fresh.1", days_ago=3), self.file("other.1", root=self.outside)]
+        stay = [self.file(n) for n in ("syslog", "app.log", "notes.txt", "data.db", "log.192.168.1.20", "release-1.2", "journal/abc/system.journal")]
+        stay += [self.file("fresh"), self.file("fresh.1", days_ago=3), self.file("other.1", root=self.outside)]
+        stay.append(self.file("link"))
         os.symlink(os.path.join(self.outside, "other.1"), os.path.join(self.logs, "link.1"))
         os.symlink(self.outside, os.path.join(self.logs, "folder"))
         p = self.preview(logs=30)
@@ -179,16 +180,16 @@ class CleanupTest(AppTest):
         self.assertTrue(os.path.islink(os.path.join(self.logs, "link.1")))
 
     def test_bad_requests(self):
-        self.file("a.1", days_ago=0.5)
+        self.file("a.gz", days_ago=0.5)
         for days in ({}, {"volumes": 30}, {"images": 0}, {"images": "30"}, {"images": True}, {"logs": -1}):
             self.assertEqual(self.http.post("/api/cleanup/preview", json={"days": days}).status_code, 400, days)
         # The one-day minimum also holds for a request that skips the preview.
-        self.assertFalse(self.run_cleanup({"before": {"logs": time.time()}}, ["log a.1"])["ok"])
+        self.assertFalse(self.run_cleanup({"before": {"logs": time.time()}}, ["log a.gz"])["ok"])
         self.assertFalse(self.run_cleanup({"before": {"volumes": 1}}, ["x"])["ok"])
-        self.assertTrue(os.path.exists(os.path.join(self.logs, "a.1")))
+        self.assertTrue(os.path.exists(os.path.join(self.logs, "a.gz")))
 
     def test_the_assistant_only_gets_totals(self):
-        self.file("private-name.1")
+        self.file("private-name.gz")
         text, changed, summary = ai_tools.run_tool("preview_cleanup", {"days": {"logs": 30}})
         self.assertNotIn("private-name", text + summary)
         self.assertEqual((json.loads(text)["would_free"]["logs"]["items"], changed), (1, False))
