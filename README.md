@@ -58,7 +58,12 @@ curl -O https://raw.githubusercontent.com/shahnshahmalik/labcanvas/main/compose.
 docker compose up -d
 ```
 
-See [`compose.yaml`](compose.yaml) for the optional host-disk mounts.
+See [`compose.yaml`](compose.yaml) for the optional host-disk mounts. Two optional parts are off by default:
+[containers, logs and cleanup](#containers-and-logs), and [scripts](#scripts). To start both:
+
+```bash
+docker compose --profile helper --profile scripts up -d
+```
 </details>
 
 <details>
