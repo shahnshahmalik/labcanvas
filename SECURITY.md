@@ -30,5 +30,10 @@ hosts or secrets it wasn't granted, or obtain the AI provider key.
   sure LabCanvas can't be reached around that proxy.
 - Secrets and AI keys are stored unencrypted in the SQLite database (`/data` in Docker). Protect
   that volume like any credential store.
+- The optional helper has the Docker socket, which is as powerful as root. Its code only sends two
+  kinds of read request, and `compose.yaml` runs it without a network, extra privileges or a writable
+  file system. If you don't use the container widgets, leave it out.
+- Removed widgets keep their stored data while the undo history can bring them back. *Clear history*
+  deletes it.
 - The widget sandbox and its known limits are documented in
   [WIDGETS.md](WIDGETS.md#security-model).

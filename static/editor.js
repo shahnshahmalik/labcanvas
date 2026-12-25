@@ -2,7 +2,7 @@
 import { h } from "preact";
 import { useState, useEffect, useRef } from "preact/hooks";
 import htm from "htm";
-import { api, streamPost } from "/api.js";
+import { api, logQuery, streamPost } from "/api.js";
 
 const html = htm.bind(h);
 const CELL_W = 106, CELL_H = 80, GAP = 12; // a typical dashboard cell, for previewing at real size
@@ -78,6 +78,8 @@ export function Editor({ wid }) {
       "storage.remove": (p) => api(`/widgets/${wid}/storage/${encodeURIComponent(p.key)}`, "DELETE"),
       system: () => api(`/widgets/${wid}/system`),
       ping: (p) => api(`/widgets/${wid}/ping`, "POST", { urls: (p.urls || []).slice(0, 40) }),
+      containers: () => api(`/widgets/${wid}/containers`),
+      logs: (p) => api(`/widgets/${wid}/logs?${logQuery(p)}`),
       open: async (p) => {
         const url = new URL(p.url);
         if (!["http:", "https:"].includes(url.protocol)) throw new Error("only http(s) links can be opened");

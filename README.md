@@ -20,8 +20,9 @@ running safely in a sandbox. Made for the homelab: light enough for a Raspberry 
 - **AI that builds your dashboard.** Bring your own Anthropic, OpenAI or Ollama key. The assistant
   writes new widgets, arranges the grid and designs themes, and it can't grant itself any access.
 - **Edit any widget by chatting.** Open a widget's code next to an AI chat, preview the draft, save.
-- **14 built-in widgets**, from live CPU, memory, disk and temperature stats to crypto charts and a
-  homepage-style services launcher with up/down status.
+- **16 built-in widgets**, from live CPU, memory, disk and temperature stats to your containers and
+  their logs, crypto charts and a homepage-style services launcher with up/down status.
+- **Undo everything.** Go back to before any change, whether you or the assistant made it.
 - **Sandboxed by design.** Every widget runs in an isolated iframe with no network access of its
   own. It can only reach the hosts, secrets and server features *you* approve, through a proxy.
 - **Protected by a password**, with limits that stop guessing without locking you out.
@@ -100,6 +101,36 @@ the change (*"make the numbers bigger"*, *"add a setting for the refresh interva
 assistant edits the code, you press **Preview** to try your draft in the real sandbox, then
 **Save**. Built-in and installed widgets are never modified: saving creates your own copy.
 
+## History and undo
+
+![The history dialog, with an assistant request that can be undone in one click](docs/screenshots/history.png)
+
+*History* lists every change to widgets, layout and themes. **Undo** takes back the last one, and
+**Undo to here** goes back several steps. One request to the assistant is one entry, however many
+things it changed. Undoing is itself a change, so you can take that back too. A removed widget
+comes back with its settings and what you stored in it.
+
+LabCanvas keeps the last 200 changes. *Clear history* deletes them, along with the stored data of
+widgets you have removed. Secrets and API keys are never part of the history.
+
+## Containers and logs
+
+![The Containers and Container logs widgets](docs/screenshots/containers.png)
+
+The **Containers** and **Container logs** widgets, and any widget the assistant makes with the same
+permissions, need the optional helper. With the [`compose.yaml`](compose.yaml) from this repo:
+
+```bash
+docker compose --profile helper up -d
+```
+
+Whoever controls Docker controls the whole machine, so LabCanvas itself never gets access to it. The
+helper is a separate, tiny container that can only **list containers and read their logs**. It can't
+start, stop or change anything, and it has no network. It uses no CPU unless a widget asks.
+
+Logs can contain passwords and other private data. Reading them is a separate permission, and you
+allow it for each widget.
+
 ## Built-in widgets
 
 | | Widget | What it shows |
@@ -109,6 +140,8 @@ assistant edits the code, you press **Preview** to try your draft in the real sa
 | 🧠 | **Memory** | Live RAM and swap usage with history |
 | 💽 | **Disks** | Drive usage plus live read/write throughput |
 | 🌡️ | **CPU temperature** | Live temperature with warning thresholds (Pi and Linux sensors) |
+| 📦 | **Containers** | Your Docker containers with status, health and ports (needs the [helper](#containers-and-logs)) |
+| 📜 | **Container logs** | A container's log, live, with a filter (needs the helper) |
 | ℹ️ | **System info** | Hostname, OS, model, kernel, uptime, IP addresses |
 | 📈 | **Crypto prices** | Prices, 24h change and 7-day sparklines (CoinGecko) |
 | 💱 | **Exchange rates** | Daily ECB rates with change arrows (Frankfurter) |

@@ -17,7 +17,7 @@ from urllib.parse import quote
 
 import httpx
 
-from . import store
+from . import history, store
 from .store import StoreError
 
 API = os.environ.get("LABCANVAS_GITHUB_API") or os.environ.get("HOSTED_GITHUB_API", "https://api.github.com")
@@ -205,7 +205,9 @@ async def install(url: str, sha: str, folder: str) -> dict:
         origin = {"owner": loc["owner"], "repo": loc["repo"], "path": folder, "sha": sha,
                   # keep tracking the branch/tag the user installed from, for update checks
                   "ref": loc["ref"] or (existing["origin"].get("ref") if existing else None)}
-        d = store.save_def(c, type_id, manifest, code, source="installed", origin=json.dumps(origin))
+        name = str(manifest.get("name") or type_id)[:60] if isinstance(manifest, dict) else type_id
+        with history.track(c, f"{'Updated' if existing else 'Installed'} {name} from GitHub"):
+            d = store.save_def(c, type_id, manifest, code, source="installed", origin=json.dumps(origin))
         users = [w for w in store.list_widgets(c) if w["config"].get("type") == type_id]
         d["instances_awaiting_permission"] = [w["id"] for w in users if any(w["pending"].values())]
         d["updated"] = bool(existing)

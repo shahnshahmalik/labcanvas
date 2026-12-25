@@ -108,6 +108,23 @@
     system: () => call("system", {}),
     /** Reachability of URLs (needs the "ping" capability): [{url, ok, status, ms}]. */
     ping: (urls) => call("ping", { urls: [].concat(urls).map(String) }),
+    /** Containers on this machine (needs "containers"): [{id, name, image, state, status, health, project, ports}]. */
+    containers: () => call("containers", {}),
+    /** A container's log (needs "logs"): {container, lines: [{time, stream, text}], truncated}. */
+    logs: (container, opts = {}) => call("logs", { container: String(container), tail: opts.tail, since: opts.since }),
+    /** Run fn now and every `ms`, but not while the page is hidden. Returns a function that stops it. */
+    every: (ms, fn) => {
+      let busy = false;
+      const tick = async () => {
+        if (document.hidden || busy) return;
+        busy = true;
+        try { await fn(); } catch (err) { report(err); } finally { busy = false; }
+      };
+      const timer = setInterval(tick, Math.max(1000, ms));
+      document.addEventListener("visibilitychange", tick);
+      tick();
+      return () => { clearInterval(timer); document.removeEventListener("visibilitychange", tick); };
+    },
     /** Inline SVG sparkline for a list of numbers. Colors default to the theme accent. */
     sparkline: (values, opts = {}) => {
       const v = (values || []).map(Number).filter((x) => isFinite(x));

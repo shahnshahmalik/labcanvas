@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+- **History and undo** for widgets, layout and themes. One assistant request is one step, and a removed
+  widget comes back with its data.
+- **Containers and logs.** Two new widgets, **Containers** and **Container logs**, and two permissions
+  so the assistant can build its own. They need the new optional helper: get the current `compose.yaml`
+  and run `docker compose --profile helper up -d`. LabCanvas itself still has no access to Docker.
+- New for widget authors: `hosted.containers()`, `hosted.logs()`, and `hosted.every()`, which pauses
+  while the page is hidden.
+- Removing a widget now keeps its stored data until the history no longer needs it (*Clear history*
+  deletes it right away).
+
 ## 0.4.0
 
 **Security release: LabCanvas now has a login.** Until now, anyone who could reach it could change the

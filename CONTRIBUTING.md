@@ -22,6 +22,8 @@ Preact and htm are vendored in `static/vendor/`.
 | `app/main.py` | HTTP routes, widget frames, proxy, chat endpoint |
 | `app/store.py` | SQLite data layer, manifests, themes, permissions |
 | `app/auth.py`, `static/login.js` | login: password, sessions, limits on guessing |
+| `app/history.py` | undo history |
+| `app/helper.py`, `app/helper_client.py` | the optional read-only Docker helper, and how the app asks it |
 | `app/proxy.py` | outbound proxy that enforces widget grants |
 | `app/sdk.js` | the `hosted` SDK injected into every widget frame |
 | `app/ai.py`, `app/ai_tools.py`, `app/prompt.md` | AI assistant: providers, tools, system prompt |

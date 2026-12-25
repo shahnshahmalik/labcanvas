@@ -37,6 +37,9 @@ PROP_TYPES = {"string", "text", "number", "boolean", "select"}
 CAPABILITIES = {
     "system": "read system stats (CPU, memory, disks, temperature)",
     "ping": "check whether URLs are reachable (status and latency only)",
+    # These two need the optional helper (app/helper.py).
+    "containers": "see your containers (names, images, status, ports)",
+    "logs": "read the logs of every container, which can include passwords and other private data",
 }
 PERM_KEYS = ("hosts", "secrets", "capabilities")
 EMPTY_PERMS = {"hosts": [], "secrets": [], "capabilities": []}
@@ -97,6 +100,9 @@ def migrate():
             CREATE INDEX IF NOT EXISTS edit_messages_wid ON edit_messages (wid, id);
             CREATE TABLE IF NOT EXISTS sessions (token TEXT PRIMARY KEY, expires REAL NOT NULL);
             CREATE TABLE IF NOT EXISTS devices (token TEXT PRIMARY KEY, expires REAL NOT NULL);
+            CREATE TABLE IF NOT EXISTS history (
+              id INTEGER PRIMARY KEY AUTOINCREMENT, created REAL NOT NULL, updated REAL NOT NULL,
+              actor TEXT NOT NULL, label TEXT NOT NULL, grp TEXT, rows TEXT NOT NULL);
             """
         )
         if "grants" not in _cols(c, "widgets"):
@@ -366,9 +372,8 @@ def save_layout(c, rects: list[dict]):
 
 
 def delete_widget(c, wid):
+    # What the widget stored stays until history.py can no longer bring the widget back.
     c.execute("DELETE FROM widgets WHERE id=?", (wid,))
-    c.execute("DELETE FROM widget_storage WHERE wid=?", (wid,))
-    c.execute("DELETE FROM edit_messages WHERE wid=?", (wid,))
     c.commit()
 
 

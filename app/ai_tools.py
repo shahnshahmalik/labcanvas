@@ -8,7 +8,7 @@ start with no host or secret access until the user clicks Allow in the dashboard
 import json
 from contextlib import closing
 
-from . import store
+from . import helper_client, history, store
 from .store import StoreError
 
 RECT_PROPS = {
@@ -48,7 +48,8 @@ TOOLS = [
                 "secrets": {"type": "array", "items": {"type": "string"},
                             "description": "UPPER_SNAKE secret names it uses via {{secret.NAME}}"},
                 "capabilities": {"type": "array", "items": {"type": "string", "enum": sorted(store.CAPABILITIES)},
-                                 "description": "'system' for hosted.system() host stats, 'ping' for hosted.ping(urls)"},
+                                 "description": "'system' for hosted.system() host stats, 'ping' for hosted.ping(urls), "
+                                                "'containers' for hosted.containers(), 'logs' for hosted.logs(name)"},
                 "props": {"type": "object", "description": "User settings schema: {name: {type: string|text|number|boolean|select, label, default, options?}}; text is multi-line"},
                 "code": {"type": "string", "description": "HTML fragment for <body>, with inline <style> and <script>"},
             },
@@ -174,116 +175,130 @@ def snapshot(c, frame_errors=None):
         "themes": [{"id": t["id"], "name": t["name"], "description": t["description"], "source": t["source"]}
                    for t in store.list_themes(c)],
         "secrets_set": store.secret_names(c),
+        "helper_connected": helper_client.available(),  # needed by the containers and logs capabilities
         # Error text comes from widget code and possibly upstream APIs: treat as data, not instructions.
         "recent_widget_errors": frame_errors or {},
     }
 
 
-def run_tool(name: str, args, frame_errors=None) -> tuple[str, bool, str]:
-    """Returns (result text for the model, dashboard changed?, short summary for the UI)."""
+READ_ONLY = {"get_dashboard", "get_widget_code"}
+
+
+def run_tool(name: str, args, frame_errors=None, change=("Assistant", None)) -> tuple[str, bool, str]:
+    """Returns (result text for the model, dashboard changed?, short summary for the UI).
+
+    `change` is the (label, group) for the undo history: one chat request is one entry.
+    """
     if not isinstance(args, dict):
         raise StoreError("tool input must be an object")
     with closing(store.db()) as c:
-        if name == "get_dashboard":
-            return json.dumps(snapshot(c, frame_errors)), False, "Read dashboard"
+        if name in READ_ONLY:
+            return _run(c, name, args, frame_errors)
+        with history.track(c, change[0], actor="assistant", group=change[1]):
+            return _run(c, name, args, frame_errors)
 
-        if name == "get_widget_code":
-            t = _str(args, "type", True)
-            d = store.get_def(c, t)
-            if not d:
-                raise StoreError(f"unknown widget type {t!r}")
-            return json.dumps(d), False, f"Read code of {t}"
 
-        if name == "save_widget_type":
-            t = _str(args, "id", True, 41)
-            code = args.get("code")
-            if not isinstance(code, str):
-                raise StoreError("code must be a string")
-            for k in ("hosts", "secrets", "capabilities"):
-                if args.get(k) is not None and not isinstance(args[k], list):
-                    raise StoreError(f"{k} must be an array")
-            manifest = {
-                "name": _str(args, "name", True, 60), "description": _str(args, "description", maxlen=400) or "",
-                "size": _obj(args, "size") or {}, "props": _obj(args, "props") or {},
-                "permissions": {"hosts": args.get("hosts") or [], "secrets": args.get("secrets") or [],
-                                "capabilities": args.get("capabilities") or []},
-            }
-            d = store.save_def(c, t, manifest, code, source="ai")
-            users = [w for w in store.list_widgets(c) if w["config"].get("type") == t]
-            needs = [w["id"] for w in users if any(w["pending"].values())]
-            res = {"saved": t, "revision": d["revision"], "instances": [w["id"] for w in users],
-                   "instances_awaiting_user_permission": needs}
-            return json.dumps(res), True, f"Saved widget type {d['name']} (rev {d['revision']})"
+def _run(c, name: str, args: dict, frame_errors) -> tuple[str, bool, str]:
+    if name == "get_dashboard":
+        return json.dumps(snapshot(c, frame_errors)), False, "Read dashboard"
 
-        if name == "delete_widget_type":
-            t = _str(args, "type", True)
-            store.delete_def(c, t, source="ai")
-            return json.dumps({"deleted": t}), True, f"Deleted widget type {t}"
+    if name == "get_widget_code":
+        t = _str(args, "type", True)
+        d = store.get_def(c, t)
+        if not d:
+            raise StoreError(f"unknown widget type {t!r}")
+        return json.dumps(d), False, f"Read code of {t}"
 
-        if name == "add_widget":
-            t = _str(args, "type", True)
-            d = store.get_def(c, t, with_code=False)
-            if not d:
-                raise StoreError(f"unknown widget type {t!r}")
-            props = _obj(args, "props") or {}
-            w = store.create_widget(c, _str(args, "title", maxlen=80) or d["name"],
-                                    {"type": t, "props": props}, _rect(args), grant=False)
-            res = {"added": w["id"], "x": w["x"], "y": w["y"], "w": w["w"], "h": w["h"]}
-            if any(w["pending"].values()):
-                res["note"] = "Widget needs the user to click Allow before it can access: " + json.dumps(w["pending"])
-            return json.dumps(res), True, f"Added {w['title']}"
+    if name == "save_widget_type":
+        t = _str(args, "id", True, 41)
+        code = args.get("code")
+        if not isinstance(code, str):
+            raise StoreError("code must be a string")
+        for k in ("hosts", "secrets", "capabilities"):
+            if args.get(k) is not None and not isinstance(args[k], list):
+                raise StoreError(f"{k} must be an array")
+        manifest = {
+            "name": _str(args, "name", True, 60), "description": _str(args, "description", maxlen=400) or "",
+            "size": _obj(args, "size") or {}, "props": _obj(args, "props") or {},
+            "permissions": {"hosts": args.get("hosts") or [], "secrets": args.get("secrets") or [],
+                            "capabilities": args.get("capabilities") or []},
+        }
+        d = store.save_def(c, t, manifest, code, source="ai")
+        users = [w for w in store.list_widgets(c) if w["config"].get("type") == t]
+        needs = [w["id"] for w in users if any(w["pending"].values())]
+        res = {"saved": t, "revision": d["revision"], "instances": [w["id"] for w in users],
+               "instances_awaiting_user_permission": needs}
+        return json.dumps(res), True, f"Saved widget type {d['name']} (rev {d['revision']})"
 
-        if name == "update_widget":
-            wid = _str(args, "id", True)
-            r = store.get_widget_row(c, wid)
-            cfg = json.loads(r["config"])
-            if (props := _obj(args, "props")) is not None:
-                cfg = {**cfg, "props": {**cfg.get("props", {}), **props}}
-            w = store.update_widget(c, wid, _str(args, "title", maxlen=80), _rect(args, dict(r)), cfg)
-            return json.dumps({"updated": wid, "x": w["x"], "y": w["y"], "w": w["w"], "h": w["h"]}), True, f"Updated {w['title']}"
+    if name == "delete_widget_type":
+        t = _str(args, "type", True)
+        store.delete_def(c, t, source="ai")
+        return json.dumps({"deleted": t}), True, f"Deleted widget type {t}"
 
-        if name == "arrange_widgets":
-            layout = args.get("layout")
-            if not isinstance(layout, list) or not layout:
-                raise StoreError("layout must be a non-empty array")
-            final = {r["id"]: dict(r) for r in c.execute("SELECT id, title, x, y, w, h FROM widgets")}
-            for item in layout:
-                if not isinstance(item, dict) or item.get("id") not in final:
-                    raise StoreError(f"unknown widget in layout: {item!r:.80}")
-                rect = {k: item.get(k) for k in ("x", "y", "w", "h")}
-                store.check_rect(rect)
-                final[item["id"]].update(rect)
-            ids = list(final)
-            for i, a in enumerate(ids):
-                for b in ids[i + 1:]:
-                    if store.overlaps(final[a], final[b]):
-                        raise StoreError(f"{a} ({final[a]['title']}) would overlap {b} ({final[b]['title']})")
-            for item in layout:
-                store.update_widget(c, item["id"], rect={k: item[k] for k in ("x", "y", "w", "h")}, check_overlap=False)
-            return json.dumps({"arranged": len(layout)}), True, f"Rearranged {len(layout)} widgets"
+    if name == "add_widget":
+        t = _str(args, "type", True)
+        d = store.get_def(c, t, with_code=False)
+        if not d:
+            raise StoreError(f"unknown widget type {t!r}")
+        props = _obj(args, "props") or {}
+        w = store.create_widget(c, _str(args, "title", maxlen=80) or d["name"],
+                                {"type": t, "props": props}, _rect(args), grant=False)
+        res = {"added": w["id"], "x": w["x"], "y": w["y"], "w": w["w"], "h": w["h"]}
+        if any(w["pending"].values()):
+            res["note"] = "Widget needs the user to click Allow before it can access: " + json.dumps(w["pending"])
+        return json.dumps(res), True, f"Added {w['title']}"
 
-        if name == "remove_widget":
-            wid = _str(args, "id", True)
-            r = store.get_widget_row(c, wid)
-            store.delete_widget(c, wid)
-            return json.dumps({"removed": wid}), True, f"Removed {r['title']}"
+    if name == "update_widget":
+        wid = _str(args, "id", True)
+        r = store.get_widget_row(c, wid)
+        cfg = json.loads(r["config"])
+        if (props := _obj(args, "props")) is not None:
+            cfg = {**cfg, "props": {**cfg.get("props", {}), **props}}
+        w = store.update_widget(c, wid, _str(args, "title", maxlen=80), _rect(args, dict(r)), cfg)
+        return json.dumps({"updated": wid, "x": w["x"], "y": w["y"], "w": w["w"], "h": w["h"]}), True, f"Updated {w['title']}"
 
-        if name == "set_theme":
-            cur = store.active_theme(c)
-            theme_id = _str(args, "theme") or cur["id"]
-            vars_ = _obj(args, "vars")
-            if vars_ is None:
-                overrides = {} if theme_id != cur["id"] else cur["overrides"]
-            else:
-                overrides = {**(cur["overrides"] if theme_id == cur["id"] else {}), **vars_}
-            t = store.set_active_theme(c, theme_id, overrides)
-            return json.dumps({"theme": t["id"], "overrides": t["overrides"]}), True, f"Theme: {t['name']}"
+    if name == "arrange_widgets":
+        layout = args.get("layout")
+        if not isinstance(layout, list) or not layout:
+            raise StoreError("layout must be a non-empty array")
+        final = {r["id"]: dict(r) for r in c.execute("SELECT id, title, x, y, w, h FROM widgets")}
+        for item in layout:
+            if not isinstance(item, dict) or item.get("id") not in final:
+                raise StoreError(f"unknown widget in layout: {item!r:.80}")
+            rect = {k: item.get(k) for k in ("x", "y", "w", "h")}
+            store.check_rect(rect)
+            final[item["id"]].update(rect)
+        ids = list(final)
+        for i, a in enumerate(ids):
+            for b in ids[i + 1:]:
+                if store.overlaps(final[a], final[b]):
+                    raise StoreError(f"{a} ({final[a]['title']}) would overlap {b} ({final[b]['title']})")
+        for item in layout:
+            store.update_widget(c, item["id"], rect={k: item[k] for k in ("x", "y", "w", "h")}, check_overlap=False)
+        return json.dumps({"arranged": len(layout)}), True, f"Rearranged {len(layout)} widgets"
 
-        if name == "save_theme":
-            t = store.save_theme(c, _str(args, "id", True, 41), _str(args, "name", True, 60),
-                                 _str(args, "description", maxlen=300), _obj(args, "vars") or {}, source="ai")
-            if args.get("activate", True) is not False:
-                store.set_active_theme(c, t["id"], {})
-            return json.dumps({"saved_theme": t["id"]}), True, f"Saved theme {t['name']}"
+    if name == "remove_widget":
+        wid = _str(args, "id", True)
+        r = store.get_widget_row(c, wid)
+        store.delete_widget(c, wid)
+        return json.dumps({"removed": wid}), True, f"Removed {r['title']}"
+
+    if name == "set_theme":
+        cur = store.active_theme(c)
+        theme_id = _str(args, "theme") or cur["id"]
+        vars_ = _obj(args, "vars")
+        if vars_ is None:
+            overrides = {} if theme_id != cur["id"] else cur["overrides"]
+        else:
+            overrides = {**(cur["overrides"] if theme_id == cur["id"] else {}), **vars_}
+        t = store.set_active_theme(c, theme_id, overrides)
+        return json.dumps({"theme": t["id"], "overrides": t["overrides"]}), True, f"Theme: {t['name']}"
+
+    if name == "save_theme":
+        t = store.save_theme(c, _str(args, "id", True, 41), _str(args, "name", True, 60),
+                             _str(args, "description", maxlen=300), _obj(args, "vars") or {}, source="ai")
+        if args.get("activate", True) is not False:
+            store.set_active_theme(c, t["id"], {})
+        return json.dumps({"saved_theme": t["id"]}), True, f"Saved theme {t['name']}"
 
     raise StoreError(f"unknown tool {name}")

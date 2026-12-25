@@ -291,6 +291,7 @@ async def chat(user_text: str, frame_errors: dict | None):
             append(c, {"role": "user", "display": user_text,
                        "text": f"<dashboard_state>\n{state}\n</dashboard_state>\n\n{user_text}"})
 
+        change = (user_text.strip(), uuid.uuid4().hex)  # label and group in the undo history
         turn = _anthropic_turn if cfg["provider"] == "anthropic" else _openai_turn
         for _ in range(MAX_ROUNDS):
             with closing(store.db()) as c:
@@ -323,7 +324,7 @@ async def chat(user_text: str, frame_errors: dict | None):
                 try:
                     if isinstance(call["args"], dict) and "__invalid_json__" in call["args"]:
                         raise StoreError("tool arguments were not valid JSON: " + call["args"]["__invalid_json__"][:200])
-                    content, did_change, summary = await asyncio.to_thread(run_tool, call["name"], call["args"], frame_errors)
+                    content, did_change, summary = await asyncio.to_thread(run_tool, call["name"], call["args"], frame_errors, change)
                     changed |= did_change
                     res = {"id": call["id"], "name": call["name"], "content": content, "summary": summary}
                 except StoreError as e:
