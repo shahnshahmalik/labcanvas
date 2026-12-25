@@ -95,6 +95,8 @@ def migrate():
               id INTEGER PRIMARY KEY AUTOINCREMENT, wid TEXT NOT NULL, data TEXT NOT NULL,
               created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
             CREATE INDEX IF NOT EXISTS edit_messages_wid ON edit_messages (wid, id);
+            CREATE TABLE IF NOT EXISTS sessions (token TEXT PRIMARY KEY, expires REAL NOT NULL);
+            CREATE TABLE IF NOT EXISTS devices (token TEXT PRIMARY KEY, expires REAL NOT NULL);
             """
         )
         if "grants" not in _cols(c, "widgets"):

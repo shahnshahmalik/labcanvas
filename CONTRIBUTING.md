@@ -9,6 +9,9 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 LABCANVAS_DB=data/dev.db .venv/bin/uvicorn app.main:app --reload --port 8080
 ```
 
+Add `LABCANVAS_AUTH=off` to skip the login while developing. Run the tests with
+`.venv/bin/python -m unittest`.
+
 There is no frontend build step: edit `static/*.js` / `static/style.css` and reload the page.
 Preact and htm are vendored in `static/vendor/`.
 
@@ -18,6 +21,7 @@ Preact and htm are vendored in `static/vendor/`.
 |---|---|
 | `app/main.py` | HTTP routes, widget frames, proxy, chat endpoint |
 | `app/store.py` | SQLite data layer, manifests, themes, permissions |
+| `app/auth.py`, `static/login.js` | login: password, sessions, limits on guessing |
 | `app/proxy.py` | outbound proxy that enforces widget grants |
 | `app/sdk.js` | the `hosted` SDK injected into every widget frame |
 | `app/ai.py`, `app/ai_tools.py`, `app/prompt.md` | AI assistant: providers, tools, system prompt |

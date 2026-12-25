@@ -4,6 +4,7 @@ import htm from "htm";
 import { api } from "/api.js";
 import { Chat } from "/chat.js";
 import { Editor } from "/editor.js";
+import { Account, Gate } from "/login.js";
 
 const html = htm.bind(h);
 const COLS = 12, GAP = 12, ROW = 80, MAX_H = 20;
@@ -71,13 +72,13 @@ const propsFor = (w, def) => {
   return { ...defaults, ...(w.config.props || {}) };
 };
 
-function App() {
+function App({ auth }) {
   const [widgets, setWidgetsState] = useState([]);
   const latest = useRef([]); // always-current list, so rapid actions never use stale state
   const setWidgets = (list) => { latest.current = list; setWidgetsState(list); };
   const [defs, setDefs] = useState({});
   const [secretNames, setSecretNames] = useState([]);
-  const [modal, setModal] = useState(null); // "picker" | "secrets" | null
+  const [modal, setModal] = useState(null); // "picker" | "secrets" | "account" | null
   const [editing, setEditing] = useState(null); // widget id with settings open
   const [frameErrors, setFrameErrors] = useState({}); // wid -> message
   const [drag, setDrag] = useState(null);
@@ -124,7 +125,7 @@ function App() {
     latest.current.forEach(pushUpdate);
   }, [theme]);
   useEffect(() => {
-    const ro = new ResizeObserver(() => setWidth(gridRef.current.clientWidth));
+    const ro = new ResizeObserver(() => gridRef.current && setWidth(gridRef.current.clientWidth));
     ro.observe(gridRef.current);
     return () => ro.disconnect();
   }, []);
@@ -304,6 +305,7 @@ function App() {
           ${themes.map((t) => html`<option value=${t.id}>${t.name}${t.source !== "builtin" ? " (custom)" : ""}</option>`)}
         </select>
         <button class="ghost" onClick=${() => setModal("secrets")}>Secrets</button>
+        ${auth.enabled && html`<button class="ghost" onClick=${() => setModal("account")}>Account</button>`}
         <button class="ghost" onClick=${() => setModal("picker")}>+ Add widget</button>
         <button class=${chatOpen ? "ghost active" : ""} onClick=${() => setChatOpen(!chatOpen)}>✦ Assistant</button>
       </div>
@@ -369,7 +371,9 @@ function App() {
     ${modal === "picker" && html`<${Picker} defs=${Object.values(defs)} secretNames=${secretNames} onDefsChanged=${refresh}
         onClose=${() => setModal(null)} onAdd=${(d) => { add(d); setModal(null); }} />`}
     ${modal === "secrets" && html`<${Secrets} names=${secretNames} defs=${Object.values(defs)}
-        onChange=${setSecretNames} onClose=${() => setModal(null)} />`}`;
+        onChange=${setSecretNames} onClose=${() => setModal(null)} />`}
+    ${modal === "account" && html`<${Modal} title="Account" onClose=${() => setModal(null)}>
+        <${Account} managed=${auth.managed} /><//>`}`;
 }
 
 function Modal({ title, onClose, children }) {
@@ -601,7 +605,8 @@ function Secrets({ names, defs, onChange, onClose }) {
 }
 
 const editMatch = location.pathname.match(/^\/edit\/([\w-]+)$/);
-render(editMatch ? html`<${Editor} wid=${editMatch[1]} />` : html`<${App} />`, document.getElementById("app"));
+render(html`<${Gate} page=${(auth) => (editMatch ? html`<${Editor} wid=${editMatch[1]} />` : html`<${App} auth=${auth} />`)} />`,
+  document.getElementById("app"));
 
 // Installable as an app (PWA). Browsers only allow this on https:// or localhost.
 if ("serviceWorker" in navigator && isSecureContext) navigator.serviceWorker.register("/sw.js").catch(() => {});

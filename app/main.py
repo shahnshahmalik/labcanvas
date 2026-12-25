@@ -15,11 +15,12 @@ from fastapi.responses import HTMLResponse, JSONResponse, Response, StreamingRes
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import __version__, ai, ai_edit, plugins, store, system
+from . import __version__, ai, ai_edit, auth, plugins, store, system
 from .proxy import ProxyError, proxy_request
 from .store import StoreError, db
 
 STATIC = store.ROOT / "static"
+STATIC_NAMES = {p.name for p in STATIC.iterdir()}  # served without a login
 SDK_JS = (Path(__file__).parent / "sdk.js").read_text()
 FONTS_CSS = (STATIC / "fonts" / "fonts.css").read_text()
 STORAGE_MAX_VALUE = 64 * 1024
@@ -54,6 +55,24 @@ async def static_headers(request: Request, call_next):
     return response
 
 
+@app.middleware("http")
+async def require_login(request: Request, call_next):
+    """Everything needs a session, except what auth.is_public() lists."""
+    if auth.ENABLED:
+        path = request.url.path
+        if not auth.is_public(path, STATIC_NAMES) and not auth.valid_session(request.cookies.get(auth.COOKIE)):
+            return JSONResponse({"detail": "sign in first"}, status_code=401, headers={"Cache-Control": "no-store"})
+        if request.method not in auth.SAFE_METHODS and auth.CSRF_HEADER not in request.headers:
+            return JSONResponse({"detail": "missing X-LabCanvas header"}, status_code=403)
+    return await call_next(request)
+
+
+@app.exception_handler(auth.AuthError)
+async def auth_error(_, e: auth.AuthError):
+    headers = {"Retry-After": str(e.retry_after)} if e.retry_after else None
+    return JSONResponse({"detail": e.detail}, status_code=e.status, headers=headers)
+
+
 @app.exception_handler(StoreError)
 async def store_error(_, e: StoreError):
     status = 404 if "not found" in str(e) else 400
@@ -64,6 +83,61 @@ store.migrate()
 store.seed_builtin_widgets()
 store.seed_themes()
 store.seed_default_dashboard()
+auth.init()
+
+
+# ---------- login ----------
+
+class PasswordIn(BaseModel):
+    password: str = Field(max_length=1000)
+
+
+class PasswordChangeIn(BaseModel):
+    current: str = Field(max_length=1000)
+    new: str = Field(max_length=1000)
+
+
+def signed_in(request: Request, tokens: tuple[str, str]) -> JSONResponse:
+    res = JSONResponse({"ok": True})
+    https = request.url.scheme == "https" or request.headers.get("x-forwarded-proto", "").startswith("https")
+    for name, token, days in ((auth.COOKIE, tokens[0], auth.SESSION_DAYS), (auth.DEVICE_COOKIE, tokens[1], auth.DEVICE_DAYS)):
+        res.set_cookie(name, token, max_age=days * 86400, httponly=True, samesite="lax", secure=https)
+    return res
+
+
+def client_of(request: Request) -> str:
+    return request.client.host if request.client else "?"
+
+
+@app.get("/api/auth/status")
+def auth_status(request: Request):
+    return auth.status(request.cookies.get(auth.COOKIE))
+
+
+@app.post("/api/auth/setup")
+def auth_setup(body: PasswordIn, request: Request):
+    """First visit only: choose the password."""
+    return signed_in(request, auth.setup(body.password))
+
+
+@app.post("/api/auth/login")
+def auth_login(body: PasswordIn, request: Request):
+    return signed_in(request, auth.login(body.password, client_of(request), request.cookies.get(auth.DEVICE_COOKIE)))
+
+
+@app.post("/api/auth/password")
+def auth_password(body: PasswordChangeIn, request: Request):
+    return signed_in(request, auth.change_password(body.current, body.new, client_of(request),
+                                                   request.cookies.get(auth.COOKIE), request.cookies.get(auth.DEVICE_COOKIE)))
+
+
+@app.post("/api/auth/logout")
+def auth_logout(request: Request):
+    auth.logout(request.cookies.get(auth.COOKIE))
+    res = JSONResponse({"ok": True})
+    res.delete_cookie(auth.COOKIE)
+    return res
+
 
 
 # ---------- widget types ----------

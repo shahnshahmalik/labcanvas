@@ -107,6 +107,15 @@ header h1 span { color: var(--accent); }
 .secret-form { display: flex; gap: 8px; }
 .secret-form input { flex: 1; min-width: 0; }
 
+/* ---------- login ---------- */
+.login { min-height: 100vh; min-height: 100dvh; display: grid; place-items: center; padding: 20px; }
+.login-card { width: min(360px, 100%); border-radius: var(--radius); padding: 24px; box-shadow: var(--shadow-lift);
+  display: flex; flex-direction: column; gap: 12px; }
+.login-card h1 { font-size: 20px; margin: 0; }
+.login-card h1 span { color: var(--accent); }
+.login-card p { margin: 0; line-height: 1.5; }
+.account { display: flex; flex-direction: column; gap: 10px; align-items: stretch; }
+
 /* ---------- assistant panel ---------- */
 .chat { width: min(400px, 40vw); flex-shrink: 0; position: sticky; top: 0; height: calc(100vh - 56px);
   margin: 0 20px 20px 0; border-radius: var(--radius); display: flex; flex-direction: column;

@@ -113,8 +113,8 @@ switches themes. `.muted`, `.error` and `.label` classes are predefined. Uncaugh
   load, blanks the frame and flags it — but the request has already been sent. Secrets never
   enter the frame, so they can't leak this way.
 - DNS check-then-connect is not pinned (TOCTOU) — a fast-flipping rebind could slip through.
-- The dashboard itself has no authentication yet; anyone who can reach it can use the API,
-  including the AI chat (which spends the configured provider key).
+- There is one password and no roles: anyone signed in can use everything, including the AI chat
+  (which spends the configured provider key).
 
 ## AI assistant
 
