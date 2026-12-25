@@ -20,7 +20,7 @@ services:
     hostname: homelab   # shown by the System info widget
 
   # Optional. The only part that may talk to Docker: it can list containers and read their logs,
-  # nothing else, and it has no network. LabCanvas itself never gets the Docker socket.
+  # and it has no network. LabCanvas itself never gets the Docker socket.
   helper:
     profiles: [helper]
     image: ghcr.io/shahnshahmalik/labcanvas:latest
@@ -35,6 +35,11 @@ services:
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - labcanvas-helper:/run/labcanvas
+      # Cleanup, second line: also clean up old logs of this machine.
+      # - /var/log:/host/log
+    # Cleanup, first line: let it delete old Docker build cache and unused images. You still get a preview.
+    # environment:
+    #   LABCANVAS_CLEANUP: "on"
 
 volumes:
   labcanvas-data:

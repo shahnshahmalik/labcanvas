@@ -1,11 +1,11 @@
-"""Undo history for the dashboard: widgets, widget types, themes and layout.
+"""Undo history for the dashboard: widgets, widget types, themes, layout and scheduled tasks.
 
 `track()` compares those tables before and after a change and stores the old rows of whatever
 changed, so every way of changing the dashboard is covered without its own undo code. Going back
 to an entry re-applies the old rows from the newest entry down to that one, and is itself recorded,
 so it can be undone too.
 
-Secrets, AI keys, the password and what widgets store are never part of the history. The stored
+What a task did when it ran can't be undone. Secrets, AI keys, the password and what widgets store are never part of the history. The stored
 data of a removed widget is kept as long as an entry could bring that widget back.
 
 The AI has no tool for this: undoing is up to the user.
@@ -30,6 +30,7 @@ TABLES = {
     "widget_defs": ("id", "source != 'builtin'"),
     "themes": ("id", "source != 'builtin'"),
     "settings": ("key", "key = 'theme'"),
+    "tasks": ("id", "1"),
 }
 _lock = threading.RLock()
 

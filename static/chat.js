@@ -15,6 +15,9 @@ const WORKING = {
   arrange_widgets: "Rearranging…",
   remove_widget: "Removing widget…",
   set_theme: "Changing theme…",
+  save_task: "Writing the task…",
+  delete_task: "Deleting the task…",
+  preview_cleanup: "Checking what could be cleaned up…",
 };
 const PROVIDERS = {
   anthropic: { label: "Anthropic", model: "claude-opus-5-5", key: true },
@@ -55,7 +58,8 @@ export function Chat({ frameErrors, onChanged, onClose }) {
     setMsgs(list);
     abort.current = new AbortController();
     try {
-      await streamPost("/chat", { message: text, frame_errors: frameErrors() }, (ev) => {
+      await streamPost("/chat", { message: text, frame_errors: frameErrors(),
+        timezone: Intl.DateTimeFormat().resolvedOptions().timeZone }, (ev) => {
         if (ev.type === "text") {
           if (live === null) live = push({ role: "assistant", text: "" });
           list = list.map((m, i) => (i === live ? { ...m, text: m.text + ev.text } : m));
@@ -108,7 +112,8 @@ export function Chat({ frameErrors, onChanged, onClose }) {
           Ask for widgets, layouts or themes. For example:<br />
           “Add a clock for Tokyo next to the weather”<br />
           “Make a widget showing the Bitcoin price in euros”<br />
-          “Switch to a warm light theme”</div>`}
+          “Switch to a warm light theme”<br />
+          “Clean up old Docker build cache every Sunday night”</div>`}
         ${msgs.map((m) =>
           m.role === "tool"
             ? html`<div class=${"chat-tool" + (m.ok ? "" : " failed")}>${m.ok ? "✓" : "✕"} ${m.summary}</div>`

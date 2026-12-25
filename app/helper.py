@@ -1,64 +1,34 @@
-"""The optional helper: a tiny read-only window onto Docker.
+"""The optional helper: a tiny window onto Docker.
 
 Whoever can use the Docker socket controls the whole machine, so LabCanvas never gets it. This
 separate process does, runs without any network, and answers exactly two questions over a private
 Unix socket: which containers exist, and what is in a container's log. It has no way to start,
 stop, change or enter a container, and it leaves out environment variables, labels and mounts.
 
+If the owner turns it on, it can also clean up: see app/cleanup.py for what that may delete.
+
 Standard library only, and idle unless asked. Run with: python -m app.helper
 """
 
-import http.client
 import json
 import os
 import re
 import signal
-import socket
 import socketserver
 import struct
 import sys
 from http.server import BaseHTTPRequestHandler
 from urllib.parse import parse_qs, quote, urlencode, urlsplit
 
+from . import cleanup, docker_socket
+from .docker_socket import DOCKER, HelperError  # noqa: F401 (DOCKER is for the tests)
+
 LISTEN = os.environ.get("LABCANVAS_HELPER", "/run/labcanvas/helper.sock")
-DOCKER = os.environ.get("LABCANVAS_DOCKER_SOCKET", "/var/run/docker.sock")
 NAME = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$")
 MAX_LINES = 500
 MAX_LOG_BYTES = 512 * 1024
 MAX_LINE = 4000
-
-
-class HelperError(Exception):
-    def __init__(self, status: int, detail: str):
-        self.status, self.detail = status, detail
-
-
-class _DockerConnection(http.client.HTTPConnection):
-    def __init__(self):
-        super().__init__("docker", timeout=8)
-
-    def connect(self):
-        self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        self.sock.settimeout(self.timeout)
-        self.sock.connect(DOCKER)
-
-
-def _docker(path: str, limit: int) -> tuple[bytes, str]:
-    """The only place that talks to Docker. Always a GET."""
-    conn = _DockerConnection()
-    try:
-        conn.request("GET", path)
-        r = conn.getresponse()
-        body = r.read(limit)
-        if r.status == 404:
-            raise HelperError(404, "container not found")
-        if r.status >= 400:
-            raise HelperError(502, f"Docker answered with error {r.status}")
-        return body, r.headers.get("Content-Type", "")
-    except (OSError, http.client.HTTPException) as e:
-        raise HelperError(502, f"the helper can't reach Docker ({type(e).__name__})")
-    finally:
-        conn.close()
+MAX_REQUEST = 4 * 1024 * 1024
 
 
 def _container(c: dict) -> dict:
@@ -80,7 +50,7 @@ def _container(c: dict) -> dict:
 
 
 def containers() -> list[dict]:
-    body, _ = _docker("/containers/json?all=1", 16 * 1024 * 1024)
+    body, _ = docker_socket.request("/containers/json?all=1", 16 * 1024 * 1024)
     return sorted((_container(c) for c in json.loads(body)), key=lambda c: c["name"].lower())
 
 
@@ -109,7 +79,7 @@ def logs(name: str, tail: int, since: int) -> dict:
     query = {"stdout": 1, "stderr": 1, "timestamps": 1, "tail": max(1, min(MAX_LINES, tail))}
     if since > 0:
         query["since"] = since
-    raw, ctype = _docker(f"/containers/{quote(name, safe='')}/logs?{urlencode(query)}", MAX_LOG_BYTES)
+    raw, ctype = docker_socket.request(f"/containers/{quote(name, safe='')}/logs?{urlencode(query)}", MAX_LOG_BYTES)
     chunks = _demux(raw) if _is_framed(raw, ctype) else [("stdout", raw)]
     lines = []
     for stream, data in chunks:
@@ -130,20 +100,43 @@ def _int(q: dict, key: str, default: int) -> int:
 
 
 class Handler(BaseHTTPRequestHandler):
-    """Only GET exists, and only these two paths."""
+    """Every request the helper knows. Only the last one changes anything."""
 
     def do_GET(self):
         url = urlsplit(self.path)
         q = parse_qs(url.query)
+        self._answer({
+            "/containers": containers,
+            "/logs": lambda: logs(q.get("container", [""])[0], _int(q, "tail", 100), _int(q, "since", 0)),
+            "/cleanup": cleanup.status,
+        }.get(url.path))
+
+    def do_POST(self):
+        self._answer({
+            "/cleanup/preview": lambda: cleanup.preview(self._body().get("days")),
+            "/cleanup/run": lambda: self._clean(self._body()),
+        }.get(self.path))
+
+    def _clean(self, body: dict) -> dict:
+        return cleanup.clean(body.get("before"), body.get("ids"))
+
+    def _answer(self, action):
         try:
-            if url.path == "/containers":
-                self._send(200, containers())
-            elif url.path == "/logs":
-                self._send(200, logs(q.get("container", [""])[0], _int(q, "tail", 100), _int(q, "since", 0)))
-            else:
-                self._send(404, {"detail": "unknown request"})
+            if not action:
+                raise HelperError(404, "unknown request")
+            self._send(200, action())
         except HelperError as e:
             self._send(e.status, {"detail": e.detail})
+
+    def _body(self) -> dict:
+        try:
+            size = int(self.headers.get("Content-Length") or 0)
+            body = json.loads(self.rfile.read(size)) if 0 < size <= MAX_REQUEST else None
+        except ValueError:
+            body = None
+        if not isinstance(body, dict):
+            raise HelperError(400, "invalid request")
+        return body
 
     def _send(self, status: int, data):
         body = json.dumps(data).encode()

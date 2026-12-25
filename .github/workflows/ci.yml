@@ -68,6 +68,54 @@ jobs:
           docker stats --no-stream labcanvas-helper lc-app
           time docker stop labcanvas-helper
 
+      - name: Cleanup deletes what it should, and nothing else
+        run: |
+          api() { curl -sf -b jar2 -c jar2 -H 'X-LabCanvas: 1' "localhost:8082/api$1" "${@:2}"; }
+          days='{"days": {"build-cache": 1, "images": 1, "logs": 1}}'
+          test "$(curl -s -o /dev/null -w '%{http_code}' -b jar2 -H 'X-LabCanvas: 1' localhost:8082/api/cleanup/preview --json "$days")" != 200
+          # Turn it on, with a log folder of our own.
+          sudo mkdir -p /tmp/log && echo x | sudo tee /tmp/log/syslog /tmp/log/syslog.1 >/dev/null && sudo touch -d '9 days ago' /tmp/log/*
+          cat > cleanup.yaml <<'EOF'
+          services:
+            helper:
+              environment: { LABCANVAS_CLEANUP: "on" }
+              volumes: ["/tmp/log:/host/log"]
+          EOF
+          docker compose -f compose.yaml -f cleanup.yaml --profile helper up -d
+          for i in $(seq 30); do api /tasks | jq -e '.cleanup.state == "ready" and .cleanup.logs' && break; sleep 1; done
+          docker pull -q busybox:1.35 && docker pull -q busybox:1.34 && docker tag busybox:1.34 busybox:rollback-1
+          docker volume create keep-me
+          api /cleanup/preview --json "$days" > preview.json
+          jq -c '.items[] | [.id, .label, .size]' preview.json; jq -c '.kept[]' preview.json
+          # The runner's cache and pulls are new, so only the old log qualifies.
+          jq -e '.items | map(.label) | index("syslog.1") and (index("syslog") | not)' preview.json
+          volumes=$(docker volume ls -q | sort); running=$(docker ps -aq | sort)
+          api /cleanup/run --json "$(jq '{before, ids: [.items[].id]}' preview.json)"
+          for i in $(seq 60); do api /tasks | jq -e '.runs[0].ok != null' >/dev/null && break; sleep 1; done
+          api /tasks | jq -e '.runs[0] | .ok == true and .detail.count >= 1'
+          test ! -e /tmp/log/syslog.1 && test -e /tmp/log/syslog
+          docker image inspect busybox:rollback-1 labcanvas:ci -f '{{.Id}}'
+          test "$volumes" = "$(docker volume ls -q | sort)" && test "$running" = "$(docker ps -aq | sort)"
+          # The rules without the one-day minimum, against a real Docker: build cache and images do get deleted.
+          docker compose -f compose.yaml -f cleanup.yaml --profile helper exec -T helper python - <<'EOF'
+          import time
+          from app import cleanup, docker_socket
+          cleanup.MIN_DAYS = 0
+          docker_socket.request("/images/busybox:1.35/json")
+          before = {"images": time.time(), "build-cache": time.time()}
+          items = cleanup._images(before["images"])[0] + cleanup._build_cache(before["build-cache"])[0]
+          print([(i["label"], i["size"]) for i in items])
+          assert "build-cache" in [i["id"] for i in items]
+          time.sleep(2)
+          wanted = [i["id"] for i in items if "busybox" in i["label"] or i["id"] == "build-cache"]
+          result = cleanup.clean(before, wanted)
+          print(result)
+          assert not result["failed"] and {"build-cache", "images"} == {i["target"] for i in result["done"]}, result
+          assert not cleanup._build_cache(before["build-cache"])[0]
+          EOF
+          ! docker image inspect busybox:1.35 >/dev/null 2>&1
+          docker image inspect busybox:rollback-1 labcanvas:ci -f '{{.Id}}'
+
       - name: Server logs
         if: always()
         run: docker logs labcanvas || true
