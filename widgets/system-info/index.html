@@ -14,8 +14,8 @@
       try {
         const s = await h.system(), i = s.info;
         const rows = [["OS", i.os], ["Model", i.model], ["Kernel", `${i.kernel} · ${i.arch}`], ["CPU", `${s.cpu.cores} cores${s.cpu.model ? " · " + s.cpu.model : ""}`],
-          ["Memory", h.formatBytes(s.memory.total)], ["Uptime", uptime(i.uptime)], ["Processes", i.processes],
-          ...i.ips.slice(0, 3).map((ip) => ["IP " + ip.interface, ip.address])].filter(([, v]) => v);
+          ["Memory", h.formatBytes(s.memory.total)], ["Uptime", uptime(i.uptime)], i.processes ? ["Processes", i.processes] : ["Threads", i.threads],
+          ...i.ips.slice(0, 3).map((ip) => [("IP " + ip.interface).trim(), ip.address])].filter(([, v]) => v);
         out.className = "";
         out.innerHTML = `<div class="host">${esc(i.hostname)}</div><dl>${rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd title="${esc(v)}">${esc(v)}</dd>`).join("")}</dl>`;
       } catch (e) { out.innerHTML = `<span class="error">${esc(e.message)}</span>`; }

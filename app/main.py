@@ -522,10 +522,11 @@ def require_capability(c, wid, cap):
 
 
 @app.get("/api/widgets/{wid}/system")
-async def widget_system(wid: str):
+async def widget_system(wid: str, request: Request):
     with closing(db()) as c:
         require_capability(c, wid, "system")
-    return await asyncio.get_running_loop().run_in_executor(system.EXECUTOR, system.snapshot)
+    data = await asyncio.get_running_loop().run_in_executor(system.EXECUTOR, system.snapshot)
+    return system.with_address(data, request.url.hostname)
 
 
 class PingIn(BaseModel):
@@ -732,8 +733,13 @@ FRAME_CSP = "; ".join([
 # Widget base styles use theme tokens only; the active tokens are inlined before this.
 FRAME_BASE_CSS = """
 html, body { margin: 0; height: 100%; }
+/* For bars and dots: a warning colour dark enough for text on white looks like brown in a shape. */
+:root { --warning-fill: var(--warning); }
+@supports (color: oklch(from red l c h)) { :root { --warning-fill: oklch(from var(--warning) max(l, .68) max(c, .14) h); } }
+* { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--muted) 45%, transparent) transparent; }
 body { background: transparent; color: var(--text); font: 14px var(--font);
-  padding: 0 12px 12px; box-sizing: border-box; overflow: auto; }
+  padding: 0 12px 12px; box-sizing: border-box; overflow: auto;
+  display: flow-root; /* or the first element's top margin pushes the body down, which adds a scrollbar */ }
 * { box-sizing: border-box; }
 a { color: var(--accent); }
 h1, h2, h3 { font-family: var(--font-display); }

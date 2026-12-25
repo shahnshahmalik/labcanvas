@@ -14,7 +14,8 @@
 }
 
 /* ---------- base ---------- */
-* { box-sizing: border-box; }
+* { box-sizing: border-box; scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--muted) 45%, transparent) transparent; }
 body { margin: 0; background: var(--backdrop), var(--bg); background-attachment: fixed; color: var(--text);
   font: 14px var(--font); min-height: 100vh; }
 h1, h2, h3 { font-family: var(--font-display); }

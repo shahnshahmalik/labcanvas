@@ -231,7 +231,7 @@ None of them need an API key. Every widget has its own settings (⚙ on the card
 
 ## Themes
 
-![Paper, Ember and Midnight themes](docs/screenshots/themes.png)
+![Cadmium, Paper and Ember themes](docs/screenshots/themes.png)
 
 Switch themes from the menu in the header, or ask the assistant. Each theme is a JSON file of
 design tokens in [`themes/`](themes/): colors, fonts, corner radius, card shapes, backdrop. To make

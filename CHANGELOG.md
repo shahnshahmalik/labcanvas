@@ -28,6 +28,11 @@ New:
   downloaded as a plugin too.
 - **All your drives in Docker.** Share a folder of each drive under `/drives/<name>` and the Disks widget shows it by
   that name. If only LabCanvas's own drive is visible, the widget now says so. `LABCANVAS_DISK_PATHS` still works.
+- **Clearer Cadmium theme.** Orange no longer looks like the red for errors, small text is darker, and white cards stand
+  out from the page. Services now shows a cross when something is down, not only another colour, and no longer cuts names off.
+- **Right numbers in Docker.** System info showed the container's own process count and address. It now shows the
+  machine's threads, and the address you open LabCanvas with.
+- Widgets no longer get a scrollbar for a few empty pixels, and scrollbars follow the theme.
 - The assistant can write tasks and scripts. It can't turn them on, run them or install plugins.
 - For widget authors: `hosted.data()`, `hosted.containers()`, `hosted.logs()`, and `hosted.every()`,
   which pauses while the page is hidden.
