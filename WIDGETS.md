@@ -62,7 +62,8 @@ How installing works:
 `permissions.capabilities` asks for server-provided abilities: `system` (read CPU, memory, disk,
 temperature and host info), `ping` (check whether URLs respond; status and latency only),
 `containers` (names, images, status, ports) and `logs` (the log of every container, which can contain
-private data). The last two need the optional helper. Like hosts and secrets, the user approves
+private data), and `data` (the values the user's scripts publish). `containers` and `logs` need the
+optional helper, `data` needs the script runner. Like hosts and secrets, the user approves
 capabilities per widget.
 
 Prop types: `string`, `text` (multi-line), `number`, `boolean`, `select` (with `options`).
@@ -87,6 +88,7 @@ An HTML fragment placed in `<body>`. The SDK is available as `window.hosted`:
 | `await hosted.ping(urls)` | `[{url, ok, status, ms}]`, reachability only (needs capability `ping`) |
 | `await hosted.containers()` | `[{id, name, image, state, status, health, created, project, ports}]` (needs capability `containers`) |
 | `await hosted.logs(name, {tail, since})` | `{container, lines: [{time, stream, text}], truncated}`; `tail` up to 500, `since` in Unix seconds (needs capability `logs`) |
+| `await hosted.data(name)` | `{value, time}` last published by a script under that name, or `null`; with a list of names, `{name: …}` (needs capability `data`) |
 | `hosted.every(ms, fn)` | run `fn` now and every `ms`, pausing while the page is hidden; returns a stop function |
 | `hosted.sparkline(values, opts)` | inline SVG sparkline string (`width`, `height`, `color`, `min`, `max`, `fill`) |
 | `hosted.formatBytes(n)` | `1536` → `"1.5 KB"` |

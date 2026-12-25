@@ -11,8 +11,11 @@
   once or on a schedule. A cleanup shows what it would delete first, and tasks run only after you turn them
   on. The assistant can write tasks too. Cleanup is off until you allow it in the helper's part of
   `compose.yaml`.
-- New for widget authors: `hosted.containers()`, `hosted.logs()`, and `hosted.every()`, which pauses
-  while the page is hidden.
+- **Scripts: back-end services and hardware.** Small Python programs that run on a schedule or all the time,
+  sealed off from your server. They can read sensors, contact the hosts you allow and publish values for widgets.
+  They need the new optional script runner (`docker compose --profile scripts up -d`).
+- New for widget authors: `hosted.data()`, `hosted.containers()`, `hosted.logs()`, and `hosted.every()`,
+  which pauses while the page is hidden.
 - Removing a widget now keeps its stored data until the history no longer needs it (*Clear history*
   deletes it right away).
 

@@ -16,6 +16,7 @@ const WORKING = {
   remove_widget: "Removing widget…",
   set_theme: "Changing theme…",
   save_task: "Writing the task…",
+  get_task: "Reading the task…",
   delete_task: "Deleting the task…",
   preview_cleanup: "Checking what could be cleaned up…",
 };

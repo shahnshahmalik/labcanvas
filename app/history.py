@@ -16,7 +16,7 @@ import threading
 import time
 from contextlib import contextmanager
 
-from . import store
+from . import store, tasks
 from .store import StoreError
 
 MAX_ENTRIES = 200
@@ -57,6 +57,8 @@ def track(c, label: str, actor: str = "you", group: str | None = None, window: f
             changed = {k: before.get(k) for k in {**before, **after} if before.get(k) != after.get(k)}
             if changed:
                 _record(c, changed, label, actor, group, window, auto)
+                if any(table == "tasks" for table, _ in changed):
+                    tasks.sync()
 
 
 def _record(c, changed: dict, label, actor, group, window, auto):

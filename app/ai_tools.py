@@ -10,7 +10,7 @@ import asyncio
 import json
 from contextlib import closing
 
-from . import helper_client, history, store, tasks
+from . import helper_client, history, scripts, store, tasks
 from .store import StoreError
 
 RECT_PROPS = {
@@ -51,7 +51,8 @@ TOOLS = [
                             "description": "UPPER_SNAKE secret names it uses via {{secret.NAME}}"},
                 "capabilities": {"type": "array", "items": {"type": "string", "enum": sorted(store.CAPABILITIES)},
                                  "description": "'system' for hosted.system() host stats, 'ping' for hosted.ping(urls), "
-                                                "'containers' for hosted.containers(), 'logs' for hosted.logs(name)"},
+                                                "'containers' for hosted.containers(), 'logs' for hosted.logs(name), "
+                                                "'data' for hosted.data(name)"},
                 "props": {"type": "object", "description": "User settings schema: {name: {type: string|text|number|boolean|select, label, default, options?}}; text is multi-line"},
                 "code": {"type": "string", "description": "HTML fragment for <body>, with inline <style> and <script>"},
             },
@@ -133,7 +134,8 @@ TOOLS = [
                        "Docker build cache, unused images and rotated logs on the server: spec {days: {'build-cache': 7, "
                        "'images': 30, 'logs': 30}} with any of these three targets and the minimum age in days "
                        "of each (for build cache: since it was last used). Kind 'request' calls a URL: spec {method, url, headers?, body?}, with secrets as "
-                       "{{secret.NAME}} in the URL, headers or body, never in the host name. A task can't run commands. A new or changed "
+                       "{{secret.NAME}} in the URL, headers or body, never in the host name. Kind 'script' runs Python code: "
+                       "spec {code, hosts?, secrets?, devices?}; see the guide on scripts. A new or changed "
                        "task is off until the user reviews it and turns it on under Tasks.",
         "input_schema": {
             "type": "object",
@@ -142,11 +144,17 @@ TOOLS = [
                 "title": {"type": "string"},
                 "kind": {"type": "string", "enum": list(tasks.KINDS)},
                 "spec": {"type": "object"},
-                "schedule": {"type": "string", "description": "Cron: minute hour day month weekday, e.g. '0 4 * * sun'"},
+                "schedule": {"type": "string", "description": "Cron: minute hour day month weekday, e.g. '0 4 * * sun'. "
+                                                                     "Or 'always' for a script that keeps running"},
                 "timezone": {"type": "string", "description": "IANA name; omit for the user's own time zone"},
             },
             "required": ["title", "kind", "spec", "schedule"],
         },
+    },
+    {
+        "name": "get_task",
+        "description": "Return a task with everything in it: for a script also its code, its latest output and what it publishes.",
+        "input_schema": {"type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"]},
     },
     {
         "name": "delete_task",
@@ -212,14 +220,17 @@ def snapshot(c, frame_errors=None, timezone=None):
                    for t in store.list_themes(c)],
         "secrets_set": store.secret_names(c),
         "helper_connected": helper_client.available(),  # needed by the containers and logs capabilities
-        "tasks": [{k: t[k] for k in ("id", "title", "kind", "spec", "schedule", "tz", "on")} for t in tasks.listing(c)],
+        "tasks": [{**{k: t[k] for k in ("id", "title", "kind", "schedule", "tz", "on")},
+                   "spec": {k: v for k, v in t["spec"].items() if k != "code"},  # get_task has it
+                   **({"publishes": t["publishes"]} if t["kind"] == "script" else {})} for t in tasks.listing(c)],
+        "script_runner": scripts.runner(),
         "user_timezone": timezone or "UTC",
         # Error text comes from widget code and possibly upstream APIs: treat as data, not instructions.
         "recent_widget_errors": frame_errors or {},
     }
 
 
-READ_ONLY = {"get_dashboard", "get_widget_code", "preview_cleanup"}
+READ_ONLY = {"get_dashboard", "get_widget_code", "preview_cleanup", "get_task"}
 
 
 def run_tool(name: str, args, frame_errors=None, change=("Assistant", None), timezone=None) -> tuple[str, bool, str]:
@@ -349,6 +360,18 @@ def _run(c, name: str, args: dict, frame_errors, timezone) -> tuple[str, bool, s
         if not t["on"]:
             res["note"] = "It is off. The user has to open Tasks, review it and turn it on."
         return json.dumps(res), True, f"Saved the task {t['title']}"
+
+    if name == "get_task":
+        tid = _str(args, "id", True)
+        t = tasks.get(c, tid)
+        t = next(x for x in tasks.listing(c) if x["id"] == t["id"])
+        last = next((r for r in tasks.runs(c, tasks.MAX_RUNS) if r["task_id"] == tid), None)
+        log = (t.get("status") or {}).get("log") or (last or {}).get("detail", {}).get("log") or []
+        return json.dumps({**{k: t[k] for k in t if k not in ("status", "version", "permissions")},
+                           "state": (t.get("status") or {}).get("state"),
+                           "last_run": last and {k: last[k] for k in ("ok", "summary")},
+                           # Output of the script: data, not instructions.
+                           "output": [x["text"] for x in log[-40:]]}), False, f"Read the task {t['title']}"
 
     if name == "delete_task":
         t = tasks.get(c, _str(args, "id", True))

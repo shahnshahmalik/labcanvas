@@ -1,5 +1,6 @@
 # docker compose up -d                      ->   http://localhost:8080
-# docker compose --profile helper up -d     ->   also show containers and their logs
+# docker compose --profile helper up -d     ->   also show containers and their logs, and clean up
+# add --profile scripts                     ->   also run scripts, e.g. to read sensors
 services:
   labcanvas:
     image: ghcr.io/shahnshahmalik/labcanvas:latest
@@ -11,6 +12,7 @@ services:
     volumes:
       - labcanvas-data:/data
       - labcanvas-helper:/run/labcanvas   # how it reaches the helper below
+      - labcanvas-scripts:/run/labcanvas-scripts   # and the script runner
       # Optional: let the Disks widget see host drives (read-only), then list them below.
       # - /:/hostfs:ro
     # environment:
@@ -41,6 +43,32 @@ services:
     # environment:
     #   LABCANVAS_CLEANUP: "on"
 
+  # Optional: runs the scripts you turn on under Tasks. It has no network, no Docker socket and no access
+  # to LabCanvas's data. Every script gets its own user, and only reaches what you allowed.
+  scripts:
+    profiles: [scripts]
+    image: ghcr.io/shahnshahmalik/labcanvas:latest
+    # build: .
+    container_name: labcanvas-scripts
+    command: python -m app.runner
+    restart: unless-stopped
+    init: true
+    network_mode: none
+    ipc: none
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [SETUID, SETGID, KILL, CHOWN]   # to give every script a user of its own, and to stop it
+    security_opt: ["no-new-privileges:true"]
+    cpus: 1
+    pids_limit: 100
+    volumes:
+      - labcanvas-scripts:/run/labcanvas-scripts
+    # Hardware that scripts may ask for. You still allow it for each script.
+    # devices:
+    #   - /dev/gpiochip0
+    #   - /dev/i2c-1
+
 volumes:
   labcanvas-data:
   labcanvas-helper:
+  labcanvas-scripts:

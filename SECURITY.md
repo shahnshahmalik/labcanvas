@@ -35,7 +35,12 @@ hosts or secrets it wasn't granted, or obtain the AI provider key.
   file system. If you don't use containers or cleanup, leave it out.
 - With `LABCANVAS_CLEANUP=on`, the helper can also delete build cache, unused images and rotated logs. The
   rules in `app/cleanup.py` are checked in the helper right before deleting, whatever LabCanvas asks for.
-- Scheduled tasks can't run commands. A task runs only after you turn it on, and only in the version you
+- Scripts run in the optional script runner, a container without a network, Docker socket, writable files or
+  access to the database. Each script is a single process with its own user and hard kernel limits for
+  memory, files and processes; `tests/check_runner.py` tries to get around them on every change. LabCanvas fills in
+  secrets, so a script never sees them, unless an allowed host sends them back. Scripts share the kernel with
+  your server, like every container: read the code before you turn one on.
+- A task runs only after you turn it on, and only in the version you
   saw. A task that calls a URL can reach only the host in that URL, and only use the secrets it names.
 - Removed widgets keep their stored data while the undo history can bring them back. *Clear history*
   deletes it.

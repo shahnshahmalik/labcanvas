@@ -1,7 +1,7 @@
 import { h, render } from "preact";
 import { useState, useEffect, useRef } from "preact/hooks";
 import htm from "htm";
-import { api, logQuery } from "/api.js";
+import { api, dataQuery, logQuery } from "/api.js";
 import { Chat } from "/chat.js";
 import { Editor } from "/editor.js";
 import { Account, Gate } from "/login.js";
@@ -167,6 +167,7 @@ function App({ auth }) {
     system: (w) => api(`/widgets/${w.id}/system`),
     ping: (w, p) => api(`/widgets/${w.id}/ping`, "POST", { urls: (p.urls || []).slice(0, 40) }),
     containers: (w) => api(`/widgets/${w.id}/containers`),
+    data: (w, p) => api(`/widgets/${w.id}/data?${dataQuery(p)}`),
     logs: (w, p) => api(`/widgets/${w.id}/logs?${logQuery(p)}`),
     open: async (w, p) => {
       // A user click inside the frame also activates this page (activation propagates to
@@ -449,6 +450,7 @@ const CAPABILITY_LABELS = {
   ping: "Check whether URLs are reachable",
   containers: "See your containers (names, images, status, ports)",
   logs: "Read the logs of every container, which can include passwords and other private data",
+  data: "Read the values your scripts publish",
 };
 const permissionSummary = (p) => [
   ...(p.hosts || []),

@@ -6,6 +6,7 @@ import { api } from "/api.js";
 
 const html = htm.bind(h);
 const HELP = "https://github.com/shahnshahmalik/labcanvas#scheduled-tasks-and-cleanup";
+const SCRIPT_HELP = "https://github.com/shahnshahmalik/labcanvas#scripts";
 const ZONE = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
 
 const TARGETS = {
@@ -25,6 +26,10 @@ const than = (target) => (target === "build-cache" ? "not used for" : "older tha
 const cleanupText = (days) => Object.entries(days)
   .map(([t, n]) => `${TARGETS[t].label} ${than(t)} ${n} ${n === 1 ? "day" : "days"}`).join(", ");
 
+const whatText = (t) => t.kind === "cleanup" ? cleanupText(t.spec.days) : t.kind === "request" ? `${t.spec.method} ${t.spec.url}`
+  : t.publishes.length ? `Script, publishes ${t.publishes.join(", ")}` : "Script";
+const STATES = { running: "Running", waiting: "Ended, will start again", "no-runner": "Waiting for the script runner" };
+
 /** `onCount` tells the page how many tasks are off, for the number on the Tasks button. */
 export function Tasks({ onCount }) {
   const [data, setData] = useState(null);
@@ -38,20 +43,21 @@ export function Tasks({ onCount }) {
   const act = async (fn) => { try { await fn(); await load(); } catch (x) { setErr(x.message); } };
   useEffect(() => { act(async () => {}); }, []);
   const busy = data?.runs.some((r) => r.ok === null);
+  const live = busy || data?.tasks.some((t) => t.status);
   useEffect(() => {
-    if (!busy) return;
-    const timer = setInterval(() => load().catch((x) => setErr(x.message)), 1500);
+    if (!live) return;
+    const timer = setInterval(() => document.hidden || load().catch((x) => setErr(x.message)), 2000);
     return () => clearInterval(timer);
-  }, [busy]);
+  }, [live]);
   const list = () => { setView({ name: "list" }); act(async () => {}); };
 
   if (!data) return err ? html`<div class="error small">${err}</div>` : null;
-  if (view.name === "edit") return html`<${TaskForm} task=${view.task} cleanup=${data.cleanup} onCancel=${list}
+  if (view.name === "edit") return html`<${TaskForm} task=${view.task} cleanup=${data.cleanup} runner=${data.runner} onCancel=${list}
     onSaved=${async (t) => {
       const now = (await load()).tasks.find((x) => x.id === t.id);
       setView(now.on ? { name: "list" } : { name: "review", task: now });
     }} />`;
-  if (view.name === "review") return html`<${Review} task=${view.task} onDone=${list} />`;
+  if (view.name === "review") return html`<${Review} task=${view.task} runner=${data.runner} onDone=${list} />`;
   if (view.name === "cleanup") return html`<${CleanupNow} state=${data.cleanup} onDone=${list} />`;
 
   const remove = (t) => confirm(`Delete the task “${t.title}”?`) && act(() => api("/tasks/" + t.id, "DELETE"));
@@ -68,12 +74,14 @@ export function Tasks({ onCount }) {
         <div class="def-main">
           <div class="history-label" title=${t.title}>${t.title} <span class=${"tag" + (t.on ? " on" : "")}>${t.on ? "On" : "Off"}</span></div>
           <div class="muted small">${t.when}${t.tz !== ZONE ? ` (${t.tz})` : ""}${t.next ? ` · next ${time(t.next)}` : ""}</div>
-          <div class="muted small task-what">${t.kind === "cleanup" ? cleanupText(t.spec.days) : `${t.spec.method} ${t.spec.url}`}</div>
+          <div class="muted small task-what">${whatText(t)}</div>
+          ${t.status && html`<div class="small">${STATES[t.status.state]}${t.status.since ? ` since ${time(t.status.since)}` : ""}</div>
+            <${Output} log=${t.status.log} />`}
           <div class="def-tools">
             ${t.on
               ? html`<button class="ghost small" onClick=${() => act(() => api(`/tasks/${t.id}/switch`, "POST", { on: false }))}>Turn off</button>`
               : html`<button class="small" onClick=${() => setView({ name: "review", task: t })}>Review and turn on</button>`}
-            ${t.on && t.kind === "request" && html`<button class="ghost small" disabled=${busy}
+            ${t.on && t.kind !== "cleanup" && t.schedule !== "always" && html`<button class="ghost small" disabled=${busy}
               onClick=${() => act(() => api(`/tasks/${t.id}/run`, "POST"))}>Run now</button>`}
             <button class="ghost small" onClick=${() => setView({ name: "edit", task: t })}>Edit</button>
             <button class="ghost small" onClick=${() => remove(t)}>Delete</button>
@@ -89,6 +97,7 @@ export function Tasks({ onCount }) {
         ${r.detail.count > 0 && html`<details class="small"><summary>What was deleted (${r.detail.count})</summary>
           <${Items} items=${r.detail.done} />
           ${r.detail.count > r.detail.done.length && html`<div class="muted">and ${r.detail.count - r.detail.done.length} more</div>`}</details>`}
+        <${Output} log=${r.detail.log} />
         ${r.detail.failed?.length > 0 && html`<details class="small"><summary>What failed</summary>
           <ul class="plain">${r.detail.failed.map((f) => html`<li>${TARGETS[f.target].label}: ${f.detail}</li>`)}</ul></details>`}
       </div></li>`)}
@@ -98,6 +107,9 @@ export function Tasks({ onCount }) {
 
 /** New and changed tasks wait here for the owner's review. */
 export const waiting = (d) => d.tasks.filter((t) => !t.on).length;
+
+const Output = ({ log }) => log?.length > 0 && html`<details class="small"><summary>Output</summary>
+  <pre class="output">${log.map((l) => `${new Date(l.time * 1000).toLocaleTimeString()}  ${l.text}`).join("\n")}</pre></details>`;
 
 const Items = ({ items }) => html`<ul class="plain">
   ${items.map((i) => html`<li><span class="path">${i.label}</span> <span class="muted">${bytes(i.size)}</span></li>`)}</ul>`;
@@ -190,8 +202,17 @@ function CleanupNow({ state, onDone }) {
 
 // ---------- one task ----------
 
+function RunnerState({ runner, wanted = [] }) {
+  const missing = wanted.filter((d) => !runner.devices.includes(d));
+  const text = !runner.connected ? "Scripts need the optional script runner, which isn't running."
+    : missing.length ? `The script runner has no ${missing.join(" or ")}.` : null;
+  return text && html`<p class="muted small">${text} <a href=${SCRIPT_HELP} target="_blank" rel="noreferrer">How to set it up</a></p>`;
+}
+
+const Codes = ({ list }) => list.map((x) => html`<code>${x}</code> `);
+
 /** The owner sees exactly what the task will do, then turns on this version of it. */
-function Review({ task, onDone }) {
+function Review({ task, runner, onDone }) {
   const cleanup = task.kind === "cleanup";
   const p = usePreview(task.spec.days);
   useEffect(() => { if (cleanup) p.load(); }, []);
@@ -207,6 +228,14 @@ function Review({ task, onDone }) {
           <${Safe} />
           ${p.busy && html`<p class="muted">Looking for what it would delete today…</p>`}
           ${p.preview && html`<div class="muted small">If it ran now, it would delete:</div><${PreviewList} preview=${p.preview} />`}`
+      : task.kind === "script" ? html`<${RunnerState} runner=${runner} wanted=${permissions.devices} />
+          <div>Runs this code on your server, without you watching. Only turn it on if you trust it.</div>
+          <div class="perm">
+            <div>${permissions.hosts.length ? html`Can contact: <${Codes} list=${permissions.hosts} />` : "Can't contact anything"}</div>
+            ${permissions.secrets.length > 0 && html`<div>Can use the secrets: <${Codes} list=${permissions.secrets} /></div>`}
+            <div>${permissions.devices.length ? html`Can control the hardware: <${Codes} list=${permissions.devices} />` : "Can't use hardware"}</div>
+          </div>
+          <pre class="output code">${spec.code}</pre>`
       : html`<div class="perm">
           <div>Sends a ${spec.method} request to <code>${spec.url}</code></div>
           ${permissions.secrets.length > 0 && html`<div>Uses the secrets: ${permissions.secrets.map((s) => html`<code>${s}</code> `)}</div>`}
@@ -226,6 +255,7 @@ const pad = (n) => String(n).padStart(2, "0");
 const readSchedule = (expr) => {
   const s = { every: "week", at: "04:00", weekday: "0", day: "1", cron: expr || "0 4 * * 0" };
   if (!expr) return s;
+  if (expr === "always") return { ...s, every: "always" };
   const [m, hour, day, month, weekday] = expr.split(" ");
   const fixed = /^\d+$/.test(m) && /^\d+$/.test(hour) && month === "*";
   if (fixed) s.at = `${pad(hour)}:${pad(m)}`;
@@ -236,33 +266,50 @@ const readSchedule = (expr) => {
 };
 const writeSchedule = (s) => {
   const [hour, m] = s.at.split(":").map(Number);
-  return { day: `${m} ${hour} * * *`, week: `${m} ${hour} * * ${s.weekday}`, month: `${m} ${hour} ${s.day} * *`, cron: s.cron }[s.every];
+  return { day: `${m} ${hour} * * *`, week: `${m} ${hour} * * ${s.weekday}`, month: `${m} ${hour} ${s.day} * *`, cron: s.cron, always: "always" }[s.every];
 };
 
-function TaskForm({ task, cleanup, onSaved, onCancel }) {
+const LISTS = [["hosts", "Hosts it can contact", "api.example.com, 192.168.1.5:8123"], ["secrets", "Secrets it can use", "MY_TOKEN"],
+  ["devices", "Hardware it can control", "/dev/gpiochip0"]];
+
+function TaskForm({ task, cleanup, runner, onSaved, onCancel }) {
   const [title, setTitle] = useState(task?.title || "");
   const [kind, setKind] = useState(task?.kind || "cleanup");
   const [days, setDays] = useState(task?.spec.days || { "build-cache": TARGETS["build-cache"].days });
   const [req, setReq] = useState(task?.kind === "request"
     ? { ...task.spec, body: task.spec.body || "", headers: Object.entries(task.spec.headers).map(([k, v]) => `${k}: ${v}`).join("\n") }
     : { method: "GET", url: "", headers: "", body: "" });
+  const [script, setScript] = useState(task?.kind === "script"
+    ? { code: task.spec.code, ...Object.fromEntries(LISTS.map(([k]) => [k, task.spec[k].join(", ")])) }
+    : { code: "import canvas\nimport time\n\nwhile True:\n    canvas.publish(\"my-value\", 1)\n    time.sleep(60)\n", hosts: "", secrets: "", devices: "" });
   const [when, setWhen] = useState(readSchedule(task?.schedule));
   const [err, setErr] = useState(null);
+  const pickKind = (k) => {
+    setKind(k);
+    if (k === "script" && !task) setWhen({ ...when, every: "always" });
+    else if (k !== "script" && when.every === "always") setWhen({ ...when, every: "week" });
+  };
   const field = (set, value, k) => (e) => set({ ...value, [k]: e.currentTarget.value });
   const submit = async (e) => {
     e.preventDefault();
     const headers = Object.fromEntries(req.headers.split("\n").filter((l) => l.includes(":")).map((l) => {
       const i = l.indexOf(":"); return [l.slice(0, i).trim(), l.slice(i + 1).trim()]; }));
     const body = { title, kind, schedule: writeSchedule(when), tz: task?.tz || ZONE,
-      spec: kind === "cleanup" ? { days } : { ...req, headers } };
+      spec: kind === "cleanup" ? { days } : kind === "request" ? { ...req, headers }
+        : { code: script.code, ...Object.fromEntries(LISTS.map(([k]) => [k, script[k].split(/[\s,]+/).filter(Boolean)])) } };
     try { await onSaved(await api("/tasks" + (task ? "/" + task.id : ""), task ? "PUT" : "POST", body)); } catch (x) { setErr(x.message); }
   };
   return html`<form class="tasks" onSubmit=${submit}>
     <label>Title<input required maxlength="80" value=${title} placeholder="e.g. Weekly cleanup" onInput=${(e) => setTitle(e.currentTarget.value)} /></label>
-    <label>What it does<select value=${kind} onChange=${(e) => setKind(e.currentTarget.value)}>
-      <option value="cleanup">Clean up this server</option><option value="request">Call a URL</option></select></label>
+    <label>What it does<select value=${kind} onChange=${(e) => pickKind(e.currentTarget.value)}>
+      <option value="cleanup">Clean up this server</option><option value="request">Call a URL</option><option value="script">Run a script</option></select></label>
     ${kind === "cleanup"
       ? html`<${CleanupState} state=${cleanup} /><${DaysForm} days=${days} setDays=${setDays} logs=${cleanup.logs} />`
+      : kind === "script" ? html`<${RunnerState} runner=${runner} />
+          <label>Python code<textarea class="code" rows="12" required spellcheck="false" value=${script.code} onInput=${field(setScript, script, "code")}></textarea></label>
+          ${LISTS.map(([k, label, example]) => html`<label>${label}<input value=${script[k]} placeholder=${example} autocapitalize="off"
+            list=${k === "devices" ? "script-devices" : undefined} onInput=${field(setScript, script, k)} /></label>`)}
+          <datalist id="script-devices">${runner.devices.map((d) => html`<option value=${d} />`)}</datalist>`
       : html`<div class="row">
             <select aria-label="Method" value=${req.method} onChange=${field(setReq, req, "method")}>
               ${["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"].map((m) => html`<option value=${m}>${m}</option>`)}</select>
@@ -274,12 +321,12 @@ function TaskForm({ task, cleanup, onSaved, onCancel }) {
           </details>`}
     <div class="row wrap">
       <label>Runs<select value=${when.every} onChange=${field(setWhen, when, "every")}>
-        <option value="day">Every day</option><option value="week">Every week</option>
+        ${kind === "script" && html`<option value="always">Always</option>`}<option value="day">Every day</option><option value="week">Every week</option>
         <option value="month">Every month</option><option value="cron">Cron expression</option></select></label>
       ${when.every === "week" && html`<label>On<select value=${when.weekday} onChange=${field(setWhen, when, "weekday")}>
         ${DAYS.map((d, i) => html`<option value=${String(i)}>${d}</option>`)}</select></label>`}
       ${when.every === "month" && html`<label>On day<input type="number" min="1" max="31" required value=${when.day} onInput=${field(setWhen, when, "day")} /></label>`}
-      ${when.every === "cron"
+      ${when.every === "always" ? null : when.every === "cron"
         ? html`<label class="grow">Minute hour day month weekday<input required value=${when.cron} onInput=${field(setWhen, when, "cron")} /></label>`
         : html`<label>At<input type="time" required value=${when.at} onInput=${field(setWhen, when, "at")} /></label>`}
     </div>

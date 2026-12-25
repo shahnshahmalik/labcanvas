@@ -6,6 +6,8 @@ _dir = tempfile.TemporaryDirectory()
 os.environ["LABCANVAS_DB"] = os.path.join(_dir.name, "test.db")
 os.environ["LABCANVAS_HELPER"] = os.path.join(_dir.name, "helper.sock")
 os.environ["LABCANVAS_DOCKER_SOCKET"] = os.path.join(_dir.name, "docker.sock")
+os.makedirs(os.path.join(_dir.name, "scripts"))
+os.environ["LABCANVAS_SCRIPTS"] = os.path.join(_dir.name, "scripts", "app.sock")
 for name in ("LABCANVAS_AUTH", "LABCANVAS_PASSWORD"):
     os.environ.pop(name, None)
 
@@ -34,7 +36,7 @@ class AppTest(unittest.TestCase):
         auth._recent.clear()
         with closing(store.db()) as c:
             c.executescript("DELETE FROM widgets; DELETE FROM widget_storage; DELETE FROM history; "
-                            "DELETE FROM tasks; DELETE FROM task_runs; "
+                            "DELETE FROM tasks; DELETE FROM task_runs; DELETE FROM published; "
                             "DELETE FROM widget_defs WHERE source != 'builtin'; DELETE FROM themes WHERE source != 'builtin'; "
                             "DELETE FROM settings WHERE key='theme';")
         self.http = client()

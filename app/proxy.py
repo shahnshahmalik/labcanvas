@@ -96,7 +96,7 @@ async def _check_url(url: str, hosts: list[str]):
     port = parts.port or (443 if parts.scheme == "https" else 80)
     matched = match_host(host, port, hosts)
     if not matched:
-        raise ProxyError(403, f"host {host}:{port} is not in this widget's granted hosts")
+        raise ProxyError(403, f"host {host}:{port} is not one of the allowed hosts")
     await _check_resolution(host, port, matched)
     return host
 
@@ -105,7 +105,7 @@ def substitute(text: str, granted: list[str], values: dict[str, str], used: dict
     def repl(m):
         name = m.group(1)
         if name not in granted:
-            raise ProxyError(403, f"secret {name} is not granted to this widget")
+            raise ProxyError(403, f"secret {name} is not allowed here")
         if name not in values:
             raise ProxyError(424, f"secret {name} is not set; add it under Secrets")
         used[name] = values[name]

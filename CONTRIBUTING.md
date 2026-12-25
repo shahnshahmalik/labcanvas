@@ -25,6 +25,7 @@ Preact and htm are vendored in `static/vendor/`.
 | `app/history.py` | undo history |
 | `app/helper.py`, `app/docker_socket.py`, `app/helper_client.py` | the optional Docker helper, and how the app asks it |
 | `app/cleanup.py` | what the helper may delete |
+| `app/scripts.py`, `app/runner.py`, `app/script_host.py` | scripts: LabCanvas's side, the runner, one script's process |
 | `app/tasks.py`, `app/cron.py`, `static/tasks.js` | scheduled tasks |
 | `app/proxy.py` | outbound proxy that enforces widget grants |
 | `app/sdk.js` | the `hosted` SDK injected into every widget frame |
