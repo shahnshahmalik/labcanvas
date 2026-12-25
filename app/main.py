@@ -1,12 +1,10 @@
 import asyncio
 import hashlib
 import html
-import io
 import json
 import mimetypes
 import secrets as pysecrets
 import time
-import zipfile
 from contextlib import asynccontextmanager, closing, nullcontext
 from pathlib import Path
 
@@ -274,74 +272,37 @@ def delete_def(type_id: str):
             store.delete_def(c, type_id, source=d["source"])
 
 
-PACKAGE_README = """# {name}
-
-{description}
-
-A widget for LabCanvas, the self-hosted AI dashboard.
-
-## Install
-
-Push this folder to a GitHub repository, then in LabCanvas open **+ Add widget → Install from GitHub**
-and paste the repository URL (or the URL of this folder, e.g.
-`https://github.com/<you>/<repo>/tree/main/{id}`).
-
-## Permissions
-
-{permissions}
-
-## Files
-
-- `manifest.json`: name, size, settings (props) and the hosts/secrets the widget needs
-- `index.html`: the widget itself (HTML/CSS/JS using the `hosted` SDK)
-"""
-
-
-@app.get("/api/widget-defs/{type_id}/export")
-def export_def(type_id: str):
-    """Download a widget type as a ready-to-publish package: <id>/manifest.json, index.html, README.md."""
-    with closing(db()) as c:
-        d = store.get_def(c, type_id)
-    if not d:
-        raise StoreError(f"widget type {type_id!r} not found")
-    manifest = {"id": d["id"], "name": d["name"], "description": d["description"],
-                "version": d.get("version") or "1.0.0", "author": d.get("author") or "",
-                **({k: d[k] for k in ("homepage", "license") if d.get(k)}),
-                "size": d["size"], "permissions": d["permissions"], "props": d["props"]}
-    perms = d["permissions"]
-    lines = [f"- Contacts `{h}`" for h in perms["hosts"]] + [f"- Uses the secret `{s}`" for s in perms["secrets"]] + \
-        [f"- Can {store.CAPABILITIES[x]}" for x in perms.get("capabilities", [])]
-    readme = PACKAGE_README.format(name=d["name"], description=d["description"] or "", id=d["id"],
-                                   permissions="\n".join(lines) or "None: this widget has no network access.")
-    buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
-        z.writestr(f"{d['id']}/manifest.json", json.dumps(manifest, indent=2) + "\n")
-        z.writestr(f"{d['id']}/index.html", d["code"])
-        z.writestr(f"{d['id']}/README.md", readme)
-    return Response(buf.getvalue(), media_type="application/zip",
-                    headers={"Content-Disposition": f'attachment; filename="{d["id"]}.zip"'})
-
-
-# ---------- plugins from GitHub ----------
+# ---------- plugins (GitHub) ----------
 
 class PreviewIn(BaseModel):
-    url: str = Field(max_length=500)
+    """A URL, or the kind and id of an installed plugin to look for a newer version of it."""
+    url: str = Field("", max_length=500)
+    kind: str = Field("", max_length=20)
+    id: str = Field("", max_length=60)
+    tz: str = Field("UTC", max_length=60)
 
 
 class InstallIn(BaseModel):
     url: str = Field(max_length=500)
     sha: str = Field(max_length=40)
     path: str = Field("", max_length=300)
+    tz: str = Field("UTC", max_length=60)
+
+
+@app.get("/api/plugins")
+def list_plugins():
+    with closing(db()) as c:
+        return plugins.installed(c)
 
 
 @app.post("/api/plugins/preview")
 async def plugin_preview(body: PreviewIn):
-    return await plugins.preview(body.url)
+    return await plugins.preview(body.url, body.tz, (body.kind, body.id) if body.id else None)
 
 
 @app.post("/api/plugins/install")
 async def plugin_install(body: InstallIn):
-    return await plugins.install(body.url, body.sha, body.path)
+    return await plugins.install(body.url, body.sha, body.path, body.tz)
 
 
 @app.get("/api/plugins/updates")
@@ -349,9 +310,16 @@ async def plugin_updates():
     return await plugins.check_updates()
 
 
-@app.post("/api/plugins/{type_id}/update")
-async def plugin_update(type_id: str):
-    return await plugins.update(type_id)
+@app.delete("/api/plugins/{kind}/{plugin_id}", status_code=204)
+def plugin_remove(kind: str, plugin_id: str):
+    plugins.remove(kind, plugin_id)
+
+
+@app.get("/api/plugins/{kind}/{plugin_id}/export")
+def plugin_export(kind: str, plugin_id: str):
+    """Download a widget type, theme or task as a package that is ready to publish."""
+    name, data = plugins.export(kind, plugin_id)
+    return Response(data, media_type="application/zip", headers={"Content-Disposition": f'attachment; filename="{name}.zip"'})
 
 
 # ---------- widget instances ----------
@@ -434,6 +402,13 @@ def get_theme():
     """Active theme: {id, name, overrides, vars (effective tokens)}."""
     with closing(db()) as c:
         return store.active_theme(c)
+
+
+@app.delete("/api/themes/{theme_id}", status_code=204)
+def delete_theme(theme_id: str):
+    with closing(db()) as c:
+        with history.track(c, f"Removed the theme {(store.get_theme(c, theme_id) or {}).get('name', theme_id)}"):
+            store.delete_theme(c, theme_id)
 
 
 class ThemeIn(BaseModel):

@@ -14,6 +14,9 @@
 - **Scripts: back-end services and hardware.** Small Python programs that run on a schedule or all the time,
   sealed off from your server. They can read sensors, contact the hosts you allow and publish values for widgets.
   They need the new optional script runner (`docker compose --profile scripts up -d`).
+- **Plugins for everything.** The new *Plugins* dialog installs themes, scripts and other tasks from GitHub, not
+  only widgets. It warns you before anything is installed or updated and shows what each plugin can do. Scripts and tasks
+  stay off until you review them. What you made can be downloaded as a plugin too.
 - New for widget authors: `hosted.data()`, `hosted.containers()`, `hosted.logs()`, and `hosted.every()`,
   which pauses while the page is hidden.
 - Removing a widget now keeps its stored data until the history no longer needs it (*Clear history*

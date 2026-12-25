@@ -32,8 +32,8 @@ running safely in a sandbox. Made for the homelab: light enough for a Raspberry 
 - **Protected by a password**, with limits that stop guessing without locking you out.
 - **Themes are just files.** Five built in (Neon Grid, Midnight, Paper, Ember, Cadmium), each a small JSON
   file of design tokens you can copy and edit, or let the AI design one for you.
-- **A widget ecosystem.** Install widgets from any GitHub repo, or download a widget you made as a
-  `.zip` and publish it for others.
+- **Plugins from GitHub.** Paste a link to install widgets, themes, scripts and other tasks. You see what each
+  one can do before you install it. Download what you made as a `.zip` and publish it for others.
 - **Pi-friendly.** FastAPI + SQLite + Preact, no frontend build, multi-arch Docker image
   (amd64 and arm64).
 
@@ -252,12 +252,23 @@ A widget is a folder with two files, `manifest.json` (name, size, settings, perm
 </script>
 ```
 
-- **Share:** *Add widget → Library → Download .zip* gives you a ready-to-publish package. Push it
-  to GitHub.
-- **Install:** *Add widget → Install from GitHub* takes a repo or folder URL, shows what the widget
-  will be allowed to do, and installs exactly the commit you previewed. Update checks are built in.
+The full manifest format and SDK reference are in [WIDGETS.md](WIDGETS.md).
 
-The full manifest format, SDK reference and publishing guide are in [WIDGETS.md](WIDGETS.md).
+## Plugins
+
+![The warning before plugins from GitHub are installed](docs/screenshots/plugins.png)
+
+Open **Plugins** and paste the link of a GitHub repository, or of a folder in it. It can contain widgets,
+themes, scripts and other tasks, or several of them that belong together.
+
+- **Only install plugins from people you trust.** Anyone can publish on GitHub, and nobody checks plugins for
+  you. LabCanvas shows who a plugin comes from and what it can do before it installs it.
+- **Installing doesn't turn anything on.** A theme isn't used until you choose it, and a script or other task
+  stays off until you have reviewed it.
+- **You get the version you looked at.** Plugins never update on their own. *Check for updates* shows what is
+  new, with the same warning. A script or task that does something else after an update is off again.
+- **Share yours:** *Share what you made* downloads a widget, theme or task as a folder that is ready for GitHub.
+  Look through it for passwords first. The format is in [WIDGETS.md](WIDGETS.md#package-format).
 
 ## How the sandbox works
 

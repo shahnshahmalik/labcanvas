@@ -29,7 +29,7 @@ DEFAULT_THEME = DEFAULTS.get("theme") or REFERENCE_THEME  # active theme until t
 
 COLS, MAX_ROWS = 12, 200
 SECRET_NAME = re.compile(r"^[A-Z][A-Z0-9_]{0,63}$")
-# Widget type ids. Installed plugins will use a namespaced form, e.g. "gh.owner.repo".
+# Ids of widget types and themes.
 TYPE_ID = re.compile(r"^[a-z][a-z0-9-]{1,40}$")
 HOST_PATTERN = re.compile(r"^(\*\.)?[a-z0-9.-]+(:\d{1,5})?$|^\[[0-9a-f:]+\](:\d{1,5})?$")
 PROP_TYPES = {"string", "text", "number", "boolean", "select"}
@@ -46,6 +46,8 @@ CAPABILITIES = {
 PERM_KEYS = ("hosts", "secrets", "capabilities")
 EMPTY_PERMS = {"hosts": [], "secrets": [], "capabilities": []}
 MAX_CODE = 200 * 1024
+# Characters that change the order in which text is shown, so that a reviewer reads something else.
+HIDDEN = re.compile("[\u202a-\u202e\u2066-\u2069]")
 # Where a widget type came from. Only "ai" types may be modified by the AI.
 SOURCES = {"builtin", "ai", "installed"}
 
@@ -128,6 +130,9 @@ def migrate():
         if "origin" not in defcols:
             # e.g. a GitHub URL + ref for installed plugins; NULL for builtin/ai
             c.execute("ALTER TABLE widget_defs ADD COLUMN origin TEXT")
+        for table in ("themes", "tasks"):  # the same for installed themes and tasks
+            if "origin" not in _cols(c, table):
+                c.execute(f"ALTER TABLE {table} ADD COLUMN origin TEXT")
         # M3 stored the theme as a flat dict of variables; it is now {id, overrides}.
         old = c.execute("SELECT value FROM settings WHERE key='theme'").fetchone()
         if old and "id" not in json.loads(old["value"]):
@@ -454,17 +459,21 @@ def seed_themes():
         c.commit()
 
 
+def _theme(r):
+    return {"id": r["id"], "source": r["source"], "origin": json.loads(r["origin"]) if r["origin"] else None, **json.loads(r["data"])}
+
+
 def list_themes(c):
-    return [{"id": r["id"], "source": r["source"], **json.loads(r["data"])}
+    return [_theme(r)
             for r in c.execute("SELECT * FROM themes ORDER BY source != 'builtin', id")]
 
 
 def get_theme(c, theme_id):
     r = c.execute("SELECT * FROM themes WHERE id=?", (theme_id,)).fetchone()
-    return {"id": r["id"], "source": r["source"], **json.loads(r["data"])} if r else None
+    return _theme(r) if r else None
 
 
-def save_theme(c, theme_id, name, description, vars_, source):
+def save_theme(c, theme_id, name, description, vars_, source, origin: str | None = None):
     if not TYPE_ID.match(theme_id or ""):
         raise StoreError("theme id must be lowercase letters, digits and dashes")
     old = get_theme(c, theme_id)
@@ -472,15 +481,25 @@ def save_theme(c, theme_id, name, description, vars_, source):
         raise StoreError(f"theme {theme_id!r} is {old['source']} and cannot be overwritten; choose a new id")
     data = {"name": str(name or theme_id)[:60], "description": str(description or "")[:300],
             "vars": validate_theme(vars_)}
-    c.execute("INSERT OR REPLACE INTO themes (id, data, source) VALUES (?,?,?)", (theme_id, json.dumps(data), source))
+    c.execute("INSERT OR REPLACE INTO themes (id, data, source, origin) VALUES (?,?,?,?)",
+              (theme_id, json.dumps(data), source, origin))
     c.commit()
     return get_theme(c, theme_id)
+
+
+def delete_theme(c, theme_id):
+    """If it is the active one, the dashboard falls back to the default theme."""
+    t = get_theme(c, theme_id)
+    if not t or t["source"] == "builtin":
+        raise StoreError("theme not found" if not t else "a built-in theme can't be removed")
+    c.execute("DELETE FROM themes WHERE id=?", (theme_id,))
+    c.commit()
 
 
 def active_theme(c) -> dict:
     """Effective theme = reference tokens <- selected theme <- per-dashboard overrides."""
     sel = get_setting(c, "theme", {}) or {}
-    theme = (get_theme(c, sel.get("id") or DEFAULT_THEME) or get_theme(c, REFERENCE_THEME)
+    theme = (get_theme(c, sel.get("id") or DEFAULT_THEME) or get_theme(c, DEFAULT_THEME) or get_theme(c, REFERENCE_THEME)
              or {"id": REFERENCE_THEME, "vars": {}})
     overrides = sel.get("overrides") or {}
     return {"id": theme["id"], "name": theme.get("name", theme["id"]), "overrides": overrides,

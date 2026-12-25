@@ -193,7 +193,6 @@ button.danger { background: var(--danger-bg); color: var(--danger); }
 }
 
 /* ---------- widget library / plugins ---------- */
-.tabs { display: flex; gap: 6px; margin: 4px 0 8px; }
 .def-main { min-width: 0; flex: 1; }
 .def-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 6px; }
 button.small, .linkbtn { padding: 2px 8px; font-size: 12px; }
@@ -201,8 +200,16 @@ button.small, .linkbtn { padding: 2px 8px; font-size: 12px; }
   clip-path: var(--control-clip); font-family: var(--label-font); text-transform: var(--label-case);
   letter-spacing: calc(var(--label-tracking) * .5); }
 .linkbtn:hover { color: var(--text); border-color: var(--accent); }
-.gh-install form { margin-bottom: 8px; }
-.gh-src { margin: 8px 0; }
+.tabs { display: flex; gap: 6px; margin: 4px 0 8px; }
+.plugins { display: flex; flex-direction: column; gap: 12px; }
+.plugins p, .plugins h3 { margin: 0; }
+.plugins h3 { font-size: 14px; }
+.plugins .grow { flex: 1; min-width: 0; }
+.plugins .row.wrap { flex-wrap: wrap; }
+.plugins summary { cursor: pointer; }
+.plugins .made { font-size: 13px; }
+.plugins .made li { display: flex; align-items: center; gap: 8px; }
+.warning { padding: 10px 12px; margin: 10px 0; border: 1px solid var(--danger); border-radius: var(--radius-sm); background: var(--danger-bg); }
 .prop-text { font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; resize: vertical; }
 
 /* ---------- widget editor (/edit/<id>) ---------- */

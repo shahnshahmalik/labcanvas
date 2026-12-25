@@ -223,6 +223,7 @@ function Review({ task, runner, onDone }) {
   return html`<div class="tasks">
     <h3>${task.title}</h3>
     <div>${task.when} <span class="muted small">(${task.tz})</span></div>
+    ${task.origin && html`<div class="muted small">Installed from ${task.origin.owner}/${task.origin.repo} on GitHub</div>`}
     ${cleanup
       ? html`<div>Deletes on its own, every time it runs: ${cleanupText(spec.days)}.</div>
           <${Safe} />

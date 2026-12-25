@@ -5,7 +5,9 @@ import { api, dataQuery, logQuery } from "/api.js";
 import { Chat } from "/chat.js";
 import { Editor } from "/editor.js";
 import { Account, Gate } from "/login.js";
+import { Plugins } from "/plugins.js";
 import { Tasks, waiting } from "/tasks.js";
+import { DefMeta, Modal, Permissions, permissionSummary } from "/ui.js";
 
 const html = htm.bind(h);
 const COLS = 12, GAP = 12, ROW = 80, MAX_H = 20;
@@ -79,7 +81,7 @@ function App({ auth }) {
   const setWidgets = (list) => { latest.current = list; setWidgetsState(list); };
   const [defs, setDefs] = useState({});
   const [secretNames, setSecretNames] = useState([]);
-  const [modal, setModal] = useState(null); // "picker" | "secrets" | "history" | "tasks" | "account" | null
+  const [modal, setModal] = useState(null); // "picker" | "secrets" | "history" | "tasks" | "plugins" | "account" | null
   const [tasksOff, setTasksOff] = useState(0); // tasks waiting to be reviewed and turned on
   const [editing, setEditing] = useState(null); // widget id with settings open
   const [frameErrors, setFrameErrors] = useState({}); // wid -> message
@@ -318,6 +320,7 @@ function App({ auth }) {
         </select>
         <button class="ghost" title="See and undo changes" onClick=${() => setModal("history")}>History</button>
         <button class="ghost" title=${tasksOff ? `${tasksOff} turned off` : "Schedules and cleanup"} onClick=${() => setModal("tasks")}>Tasks${tasksOff > 0 && html` <span class="count">${tasksOff}</span>`}</button>
+        <button class="ghost" title="Install widgets, themes and tasks from GitHub" onClick=${() => setModal("plugins")}>Plugins</button>
         <button class="ghost" onClick=${() => setModal("secrets")}>Secrets</button>
         ${auth.enabled && html`<button class="ghost" onClick=${() => setModal("account")}>Account</button>`}
         <button class="ghost" onClick=${() => setModal("picker")}>+ Add widget</button>
@@ -382,8 +385,11 @@ function App({ auth }) {
     ${chatOpen && html`<${Chat} onChanged=${refresh} onClose=${() => setChatOpen(false)}
         frameErrors=${() => Object.fromEntries(Object.entries(frameErrors).filter(([, v]) => v))} />`}
     </div>
-    ${modal === "picker" && html`<${Picker} defs=${Object.values(defs)} secretNames=${secretNames} onDefsChanged=${refresh}
-        onClose=${() => setModal(null)} onAdd=${(d) => { add(d); setModal(null); }} />`}
+    ${modal === "picker" && html`<${Picker} defs=${Object.values(defs)} secretNames=${secretNames}
+        onClose=${() => setModal(null)} onAdd=${(d) => { add(d); setModal(null); }} onPlugins=${() => setModal("plugins")} />`}
+    ${modal === "plugins" && html`<${Plugins} defs=${defs} themes=${themes} secretNames=${secretNames} onChanged=${refresh} onClose=${() => setModal(null)}
+        onAdd=${(d) => { add(d); setModal(null); }} onTasks=${() => setModal("tasks")}
+        onTheme=${async (id) => setTheme(await api("/theme", "PUT", { id }))} />`}
     ${modal === "secrets" && html`<${Secrets} names=${secretNames} defs=${Object.values(defs)}
         onChange=${setSecretNames} onClose=${() => setModal(null)} />`}
     ${modal === "history" && html`<${History} beforeUndo=${() => saves.current} onUndone=${refresh} onClose=${() => setModal(null)} />`}
@@ -434,169 +440,22 @@ function History({ beforeUndo, onUndone, onClose }) {
   <//>`;
 }
 
-function Modal({ title, onClose, children }) {
-  return html`
-    <div class="modal-backdrop" onClick=${(e) => e.target === e.currentTarget && onClose()}>
-      <div class="modal framed" role="dialog" aria-label=${title}>
-        <div class="modal-head"><h2>${title}</h2><button class="ghost" onClick=${onClose}>✕</button></div>
-        ${children}
-      </div>
-    </div>`;
-}
-
-// Mirror of store.CAPABILITIES (labels shown when asking the user for permission).
-const CAPABILITY_LABELS = {
-  system: "Read system stats (CPU, memory, disks, temperature)",
-  ping: "Check whether URLs are reachable",
-  containers: "See your containers (names, images, status, ports)",
-  logs: "Read the logs of every container, which can include passwords and other private data",
-  data: "Read the values your scripts publish",
-};
-const permissionSummary = (p) => [
-  ...(p.hosts || []),
-  ...(p.secrets || []).map((s) => "secret " + s),
-  ...(p.capabilities || []).map((c) => (CAPABILITY_LABELS[c] || c).toLowerCase()),
-].join(", ");
-
-function Permissions({ perms, secretNames }) {
-  const { hosts = [], secrets = [], capabilities = [] } = perms || {};
-  if (!hosts.length && !secrets.length && !capabilities.length) return html`<div class="perm muted">No network access</div>`;
-  return html`<div class="perm">
-    ${capabilities.map((c) => html`<div>${CAPABILITY_LABELS[c] || c}</div>`)}
-    ${hosts.length > 0 && html`<div>Can contact: ${hosts.map((x) => html`<code>${x}</code> `)}</div>`}
-    ${secrets.length > 0 && html`<div>Can use secrets: ${secrets.map((s) => html`
-      <code class=${secretNames.includes(s) ? "" : "unset"} title=${secretNames.includes(s) ? "set" : "not set"}>${s}</code> `)}</div>`}
-  </div>`;
-}
-
-const shortSha = (sha) => (sha || "").slice(0, 7);
-const originLabel = (o) => (o ? `${o.owner}/${o.repo}${o.path ? "/" + o.path : ""}` : "");
-
-function DefMeta({ d }) {
-  const bits = [d.version && `v${d.version}`, d.author && `by ${d.author}`].filter(Boolean);
-  return html`${d.source === "ai" && html`<span class="tag">made by AI</span>`}
-    ${d.source === "installed" && html`<span class="tag" title=${"Installed from " + originLabel(d.origin) + " @ " + shortSha(d.origin?.sha)}>
-      ${originLabel(d.origin)} @ ${shortSha(d.origin?.sha)}</span>`}
-    ${bits.length > 0 && html`<span class="muted small"> ${bits.join(" · ")}</span>`}`;
-}
-
-function Picker({ defs, secretNames, onClose, onAdd, onDefsChanged }) {
-  const [tab, setTab] = useState("library");
-  const [updates, setUpdates] = useState(null); // {id: {latest, ref} | {error}}
-  const [checking, setChecking] = useState(false);
-  const [busy, setBusy] = useState(null);
-  const [err, setErr] = useState(null);
-  const installed = defs.filter((d) => d.source === "installed");
-
-  const checkUpdates = async () => {
-    setChecking(true); setErr(null);
-    try { setUpdates(Object.fromEntries((await api("/plugins/updates")).map((u) => [u.id, u]))); }
-    catch (x) { setErr(x.message); }
-    finally { setChecking(false); }
-  };
-  const doUpdate = async (d) => {
-    setBusy(d.id); setErr(null);
-    try {
-      await api(`/plugins/${d.id}/update`, "POST");
-      setUpdates((u) => ({ ...u, [d.id]: undefined }));
-      await onDefsChanged();
-    } catch (x) { setErr(x.message); } finally { setBusy(null); }
-  };
-  const remove = async (d) => {
-    if (!confirm(`Remove the widget type “${d.name}”? Widgets using it must be removed first.`)) return;
-    setErr(null);
-    try { await api(`/widget-defs/${d.id}`, "DELETE"); await onDefsChanged(); } catch (x) { setErr(x.message); }
-  };
-
+function Picker({ defs, secretNames, onClose, onAdd, onPlugins }) {
   return html`<${Modal} title="Add widget" onClose=${onClose}>
-    <div class="tabs">
-      <button class=${tab === "library" ? "active" : "ghost"} onClick=${() => setTab("library")}>Library</button>
-      <button class=${tab === "github" ? "active" : "ghost"} onClick=${() => setTab("github")}>Install from GitHub</button>
+    <p class="muted small">Adding a widget grants it the permissions listed. It runs in a sandbox and can only reach these hosts through the server.
+      ${" "}<button class="ghost small" onClick=${onPlugins}>Get more from GitHub</button></p>
+    <div class="def-list">
+      ${defs.map((d) => html`
+        <div class="def" data-def=${d.id}>
+          <div class="def-main">
+            <b>${d.name}</b> <${DefMeta} d=${d} />
+            <div class="muted small">${d.description}</div>
+            <${Permissions} perms=${d.permissions} secretNames=${secretNames} />
+          </div>
+          <button onClick=${() => onAdd(d)}>Add</button>
+        </div>`)}
     </div>
-    ${err && html`<div class="error small">${err}</div>`}
-    ${tab === "library" ? html`
-      <p class="muted small">Adding a widget grants it the permissions listed. It runs in a sandbox and can only reach these hosts through the server.
-        ${installed.length > 0 && html` <button class="ghost small" disabled=${checking} onClick=${checkUpdates}>${checking ? "Checking…" : "Check for updates"}</button>`}</p>
-      <div class="def-list">
-        ${defs.map((d) => {
-          const up = updates?.[d.id];
-          return html`
-          <div class="def" data-def=${d.id}>
-            <div class="def-main">
-              <b>${d.name}</b> <${DefMeta} d=${d} />
-              <div class="muted small">${d.description}</div>
-              <${Permissions} perms=${d.permissions} secretNames=${secretNames} />
-              <div class="def-tools">
-                <a class="linkbtn" href=${`/api/widget-defs/${d.id}/export`} download title="Download as a package you can publish on GitHub">Download .zip</a>
-                ${d.source !== "builtin" && html`<button class="ghost small" onClick=${() => remove(d)}>Remove</button>`}
-                ${up && !up.error && html`<button class="small" disabled=${busy === d.id} onClick=${() => doUpdate(d)}>
-                  ${busy === d.id ? "Updating…" : `Update to ${shortSha(up.latest)}`}</button>`}
-                ${up?.error && html`<span class="error small">${up.error}</span>`}
-                ${updates && !up && d.source === "installed" && html`<span class="muted small">Up to date</span>`}
-              </div>
-            </div>
-            <button onClick=${() => onAdd(d)}>Add</button>
-          </div>`;
-        })}
-      </div>`
-    : html`<${GithubInstall} secretNames=${secretNames} onInstalled=${onDefsChanged} onAdd=${onAdd} />`}
   <//>`;
-}
-
-function GithubInstall({ secretNames, onInstalled, onAdd }) {
-  const [url, setUrl] = useState("");
-  const [preview, setPreview] = useState(null);
-  const [loading, setLoading] = useState(false);
-  const [err, setErr] = useState(null);
-  const [done, setDone] = useState({}); // path -> installed def
-
-  const load = async (e) => {
-    e.preventDefault();
-    setLoading(true); setErr(null); setPreview(null); setDone({});
-    try { setPreview(await api("/plugins/preview", "POST", { url })); }
-    catch (x) { setErr(x.message); } finally { setLoading(false); }
-  };
-  const install = async (p) => {
-    setErr(null);
-    try {
-      const d = await api("/plugins/install", "POST", { url, sha: preview.sha, path: p.path });
-      setDone((s) => ({ ...s, [p.path]: d }));
-      await onInstalled();
-    } catch (x) { setErr(x.message); }
-  };
-
-  return html`<div class="gh-install">
-    <p class="muted small">Paste a GitHub link to a widget folder (with <code>manifest.json</code> and <code>index.html</code>) or to a repository containing several. Installed widgets run in the same sandbox as every other widget, and you approve their network access before they can use it.</p>
-    <form class="row" onSubmit=${load}>
-      <input style="flex:1" placeholder="https://github.com/owner/repo/tree/main/my-widget" value=${url}
-             onInput=${(e) => setUrl(e.currentTarget.value)} />
-      <button type="submit" disabled=${!url.trim() || loading}>${loading ? "Loading…" : "Preview"}</button>
-    </form>
-    ${err && html`<div class="error small">${err}</div>`}
-    ${preview && html`
-      <div class="muted small gh-src">${preview.owner}/${preview.repo} · ${preview.ref} @ <code>${shortSha(preview.sha)}</code>
-        · ${preview.packages.length} package${preview.packages.length === 1 ? "" : "s"}</div>
-      <div class="def-list">
-        ${preview.packages.map((p) => {
-          const m = p.manifest, inst = done[p.path];
-          return html`<div class="def">
-            <div class="def-main">
-              ${m ? html`<b>${m.name}</b> <${DefMeta} d=${m} />` : html`<b>${p.path || "/"}</b>`}
-              ${m && html`<div class="muted small">${m.description}</div>`}
-              ${m && html`<${Permissions} perms=${m.permissions} secretNames=${secretNames} />`}
-              <div class="muted small">${p.path || "(repository root)"} · ${m ? Math.ceil(p.code_bytes / 1024) + " KB" : ""}
-                · <a href=${p.source_url} target="_blank" rel="noopener noreferrer">view source</a>
-                ${p.installed && html` · installed @ <code>${shortSha(p.installed.sha)}</code>`}</div>
-              ${p.error && html`<div class="error small">${p.error}</div>`}
-            </div>
-            ${m && (inst
-              ? html`<button onClick=${() => onAdd(inst)}>Add to dashboard</button>`
-              : html`<button onClick=${() => install(p)}>
-                  ${p.installed ? (p.installed.sha === preview.sha ? "Reinstall" : "Update") : "Install"}</button>`)}
-          </div>`;
-        })}
-      </div>`}
-  </div>`;
 }
 
 function Settings({ w, def, missing, secretNames, onSave, onCancel }) {
