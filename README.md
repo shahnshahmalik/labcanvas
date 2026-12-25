@@ -307,7 +307,7 @@ Use **https://** if you reach LabCanvas over the internet: without it, the passw
 | `LABCANVAS_DB` | `/data/canvas.db` in Docker | SQLite database location |
 | `LABCANVAS_PASSWORD` | not set | Sets the password; it can't be changed in the UI then |
 | `LABCANVAS_AUTH` | `on` | `off` removes the login, for installs behind a proxy that has its own |
-| `LABCANVAS_DISK_PATHS` | auto | Comma-separated mount points for the Disks widget, e.g. `/hostfs,/hostfs-usb` |
+| `LABCANVAS_DISK_PATHS` | auto | Comma-separated mount points for the Disks widget. In Docker, share drives under `/drives` instead (see below) |
 
 Everything else (AI provider, secrets, theme, layout) is set in the UI. What a brand-new install
 starts with lives in [`defaults/dashboard.json`](defaults/dashboard.json).
@@ -315,13 +315,15 @@ starts with lives in [`defaults/dashboard.json`](defaults/dashboard.json).
 <details>
 <summary><b>Show host drives and hostname in Docker</b></summary>
 
-CPU, memory and temperature already come from the host. For drives and the hostname:
+CPU, memory and temperature already come from the host. A container only sees the drives you share with it, so
+without this the Disks widget shows just the one with LabCanvas's data. Share one folder of each drive under
+`/drives/<name>`. That is enough to read how full the drive is, and any folder will do, so pick an **empty** one:
+LabCanvas could read the files in it. Drives formatted as ext4 have an empty `lost+found`.
 
 ```bash
 docker run -d --name labcanvas -p 8080:8080 -v labcanvas-data:/data \
   --hostname "$(hostname)" \
-  -v /:/hostfs:ro -v /mnt/usb:/hostfs-usb:ro \
-  -e LABCANVAS_DISK_PATHS=/hostfs,/hostfs-usb \
+  -v /mnt:/drives/System:ro -v /mnt/usb/lost+found:/drives/USB:ro \
   ghcr.io/shahnshahmalik/labcanvas:latest
 ```
 </details>

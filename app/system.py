@@ -2,7 +2,7 @@
 
 One snapshot is cached briefly so several live widgets polling every couple of seconds cost a
 single psutil sweep. In Docker, CPU/memory/temperature are the host's (via /proc and /sys);
-disks are whatever is mounted into the container (see README / LABCANVAS_DISK_PATHS).
+disks are the ones shared with the container under /drives (see README / LABCANVAS_DISK_PATHS).
 """
 
 import asyncio
@@ -18,6 +18,7 @@ import httpx
 import psutil
 
 CACHE_SECONDS = 1.0
+DRIVES = "/drives"  # in Docker: any folder of a drive, mounted here under the name to show
 SKIP_FS = {"squashfs", "tmpfs", "devtmpfs", "autofs", "proc", "sysfs", "cgroup", "cgroup2", "devfs", "nullfs"}
 SKIP_MOUNT_PREFIXES = ("/System/Volumes/", "/snap/", "/var/lib/docker/", "/run/", "/dev")
 CPU_SENSOR_KEYS = ("cpu_thermal", "cpu-thermal", "coretemp", "k10temp", "soc_thermal", "cpu", "acpitz")
@@ -69,8 +70,20 @@ def _temps():
     return {"cpu": cpu["current"] if cpu else None, "cpu_high": cpu and (cpu["high"] or cpu["critical"]), "sensors": sensors[:20]}
 
 
+def _drives() -> list[str]:
+    try:
+        return sorted(e.path for e in os.scandir(DRIVES) if e.is_dir())
+    except OSError:
+        return []
+
+
+def _in_container() -> bool:
+    return os.path.exists("/.dockerenv") or os.path.exists("/run/.containerenv")
+
+
 def _disks():
     wanted = [p for p in (os.environ.get("LABCANVAS_DISK_PATHS") or os.environ.get("HOSTED_DISK_PATHS", "")).split(",") if p.strip()]
+    wanted = [p.strip() for p in wanted] or _drives()
     seen, out = set(), []
     parts = psutil.disk_partitions(all=False)
     mounts = wanted or [p.mountpoint for p in parts
@@ -82,11 +95,12 @@ def _disks():
         except OSError:
             continue
         p = by_mount.get(m)
-        key = (p.device if p else m, u.total)
+        key = (p.device if p and not wanted else m, u.total)  # the ones asked for are all shown
         if key in seen or u.total == 0:
             continue
         seen.add(key)
-        out.append({"mount": m, "device": p.device if p else "", "fstype": p.fstype if p else "",
+        name = m[len(DRIVES) + 1:] if m.startswith(DRIVES + "/") else m
+        out.append({"mount": m, "name": name, "device": p.device if p else "", "fstype": p.fstype if p else "",
                     "total": u.total, "used": u.used, "free": u.free, "percent": u.percent})
     io = {"read_bps": None, "write_bps": None}
     try:
@@ -98,7 +112,8 @@ def _disks():
             _io.update(t=now, read=c.read_bytes, write=c.write_bytes)
     except Exception:
         pass
-    return {"disks": out[:16], "io": io}
+    # In a container, drives nobody shared are invisible. Say so instead of looking complete.
+    return {"disks": out[:16], "disks_partial": not wanted and _in_container(), "io": io}
 
 
 def _ips():
