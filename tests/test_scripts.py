@@ -1,3 +1,4 @@
+import http.server
 import json
 import os
 import socket
@@ -136,6 +137,33 @@ class ScriptsTest(AppTest):
         self.assertIn("not one of the allowed hosts", run["summary"])
         run = self.run_once("import canvas\ncanvas.fetch('https://api.example.com/{{secret.OTHER}}')", hosts=["api.example.com"])
         self.assertIn("not allowed", run["summary"])
+
+    def test_headers_reach_an_allowed_host_only(self):
+        seen = []
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                seen.append((self.path, self.headers.get("Cookie"), self.headers.get("Host")))
+                self.send_response(302 if self.path == "/away" else 200)
+                if self.path == "/away":  # another port is another host
+                    self.send_header("Location", f"http://127.0.0.1:{servers[1].server_port}/there")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+            def log_message(self, *args):
+                pass
+
+        servers = [http.server.HTTPServer(("127.0.0.1", 0), Handler) for _ in range(2)]
+        hosts = [f"127.0.0.1:{s.server_port}" for s in servers]
+        for s in servers:
+            threading.Thread(target=s.serve_forever, args=(0.05,), daemon=True).start()
+            self.addCleanup(s.server_close)
+            self.addCleanup(s.shutdown)
+        self.http.put("/api/secrets/MINE", json={"value": "s3cret-value"})
+        code = f"import canvas\nfor p in ('here', 'away'): canvas.fetch('http://{hosts[0]}/' + p, headers={{'Cookie': 'a={{{{secret.MINE}}}}', 'Host': 'x'}})"
+        run = self.run_once(code, hosts=hosts, secrets=["MINE"])
+        self.assertTrue(run["ok"], run)
+        self.assertEqual(seen, [("/here", "a=s3cret-value", hosts[0]), ("/away", "a=s3cret-value", hosts[0]), ("/there", None, hosts[1])])
 
     def test_misbehaving_scripts(self):
         run = self.run_once("for i in range(100000): print('x' * 50)")

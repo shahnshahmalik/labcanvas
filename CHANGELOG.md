@@ -19,6 +19,8 @@
   stay off until you review them. What you made can be downloaded as a plugin too.
 - New for widget authors: `hosted.data()`, `hosted.containers()`, `hosted.logs()`, and `hosted.every()`,
   which pauses while the page is hidden.
+- Widgets, scripts and tasks can send a `Cookie` header to the hosts you allowed, for apps that sign in with one.
+- Fixed: headers, which can contain secrets, were sent along when a site redirected to another port of the same host.
 - Removing a widget now keeps its stored data until the history no longer needs it (*Clear history*
   deletes it right away).
 

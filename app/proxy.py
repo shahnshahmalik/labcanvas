@@ -16,7 +16,7 @@ import httpx
 
 SECRET_RE = re.compile(r"\{\{\s*secret\.([A-Z][A-Z0-9_]{0,63})\s*\}\}")
 METHODS = {"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"}
-BLOCKED_REQ_HEADERS = {"host", "content-length", "connection", "transfer-encoding", "cookie", "upgrade"}
+BLOCKED_REQ_HEADERS = {"host", "content-length", "connection", "transfer-encoding", "upgrade"}
 PASS_RESP_HEADERS = {"content-type", "etag", "last-modified", "cache-control", "date", "x-ratelimit-remaining"}
 MAX_BYTES = 2 * 1024 * 1024
 MAX_REDIRECTS = 3
@@ -98,7 +98,7 @@ async def _check_url(url: str, hosts: list[str]):
     if not matched:
         raise ProxyError(403, f"host {host}:{port} is not one of the allowed hosts")
     await _check_resolution(host, port, matched)
-    return host
+    return host, port
 
 
 def substitute(text: str, granted: list[str], values: dict[str, str], used: dict[str, str]) -> str:
@@ -130,18 +130,19 @@ async def proxy_request(req: dict, grants: dict, secret_values: dict[str, str]) 
     if body is not None:
         body = substitute(str(body), granted_secrets, secret_values, used).encode()
 
-    host = await _check_url(url, hosts)
-    origin_host = host
+    origin = await _check_url(url, hosts)
     async with httpx.AsyncClient(timeout=TIMEOUT, follow_redirects=False) as client:
         for _ in range(MAX_REDIRECTS + 1):
             async with client.stream(method, url, headers=headers, content=body) as r:
                 if r.is_redirect and "location" in r.headers:
                     url = urljoin(url, r.headers["location"])
-                    host = await _check_url(url, hosts)
+                    target = await _check_url(url, hosts)
                     if r.status_code in (301, 302, 303):
                         method, body = ("GET" if method != "HEAD" else "HEAD"), None
-                    if host != origin_host:
-                        headers = {}  # never forward (possibly secret-bearing) headers cross-host
+                    # Never forward (possibly secret-bearing) headers to another host or port, except from
+                    # http to https on the same host.
+                    if target != origin and (origin[1], target) != (80, (origin[0], 443)):
+                        headers = {}
                     continue
                 chunks, size = [], 0
                 async for chunk in r.aiter_bytes():
