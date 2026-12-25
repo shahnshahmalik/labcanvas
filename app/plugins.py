@@ -1,28 +1,39 @@
-"""Install widget packages from GitHub.
+"""Install plugins from GitHub: widgets, themes and tasks (which includes scripts).
 
-A package is a folder with manifest.json + index.html (the same layout as widgets/<id>/).
+A package is a folder with a manifest.json. What else is in it depends on its "kind":
+  widget  index.html (the same layout as widgets/<id>/). The default, so "kind" can be left out
+  theme   nothing; the manifest has "vars"
+  task    the manifest has "task": {kind, schedule, spec}; the code of a script is in script.py
 A URL may point at one package or at a folder/repo containing several (a collection).
 
 Everything is pinned to a commit SHA: preview shows what is at a commit, install fetches
 exactly that commit, so what the user reviewed is what gets installed. The server only ever
 talks to api.github.com and raw.githubusercontent.com; the URL is parsed into owner/repo/ref/
 path, never fetched directly.
+
+Installing never lets anything run or reach anything: a widget still asks for its permissions, a
+task stays off until the owner reviewed it (also after an update), and a theme isn't switched to.
 """
 
+import asyncio
+import io
 import json
 import os
 import re
+import zipfile
 from contextlib import closing
 from urllib.parse import quote
 
 import httpx
 
-from . import history, store
+from . import cron, history, store, tasks
 from .store import StoreError
 
 API = os.environ.get("LABCANVAS_GITHUB_API") or os.environ.get("HOSTED_GITHUB_API", "https://api.github.com")
 RAW = os.environ.get("LABCANVAS_GITHUB_RAW") or os.environ.get("HOSTED_GITHUB_RAW", "https://raw.githubusercontent.com")
+KINDS = ("widget", "theme", "task")
 MAX_MANIFEST = 64 * 1024
+MAX_ANSWER = 12 * 1024 * 1024  # the file list of a large repository
 MAX_PACKAGES = 50
 MAX_DEPTH = 3  # how deep below the given folder to look for packages
 
@@ -38,12 +49,12 @@ def parse_url(url: str) -> dict:
     m = URL_RE.match((url or "").strip())
     if not m:
         raise StoreError("Use a GitHub URL like https://github.com/owner/repo or "
-                         "https://github.com/owner/repo/tree/main/path/to/widget")
+                         "https://github.com/owner/repo/tree/main/path/to/plugin")
     owner, repo, ref, path = m.group(1), m.group(2), m.group(3), (m.group(4) or "").strip("/")
     parts = [p for p in path.split("/") if p]
     if any(p in (".", "..") or not SEGMENT_RE.match(p) for p in parts):
         raise StoreError("invalid path in URL")
-    if parts and parts[-1] in ("manifest.json", "index.html"):  # a blob link to a package file
+    if parts and parts[-1] in ("manifest.json", "index.html", "script.py"):  # a blob link to a package file
         parts = parts[:-1]
     return {"owner": owner, "repo": repo, "ref": ref, "path": "/".join(parts)}
 
@@ -61,9 +72,15 @@ def _token():
         return r["value"] if r else None
 
 
-async def _get(client, url, token, what):
+async def _get(client, url, token, what, limit=MAX_ANSWER):
     try:
-        r = await client.get(url, headers=_headers(token))
+        async with client.stream("GET", url, headers=_headers(token)) as r:
+            body = b""
+            async for part in r.aiter_bytes():
+                body += part
+                if len(body) > limit:  # stop here instead of filling the server's memory
+                    raise StoreError(f"{what} is too large (at most {limit // 1024} KB)")
+            r = httpx.Response(r.status_code, headers={k: v for k, v in r.headers.items() if k.startswith("x-")}, content=body)
     except httpx.HTTPError as e:
         raise StoreError(f"could not reach GitHub ({type(e).__name__})")
     if r.status_code == 404 or (r.status_code == 422 and "/commits/" in url):
@@ -91,42 +108,86 @@ async def resolve(client, owner, repo, ref, token) -> tuple[str, str]:
 
 
 async def discover(client, owner, repo, sha, path, token) -> list[str]:
-    """Folders at or below `path` (up to MAX_DEPTH levels) that contain manifest.json and index.html."""
+    """Folders at or below `path` (up to MAX_DEPTH levels) with a manifest.json that could be a package."""
     tree = (await _get(client, f"{API}/repos/{owner}/{repo}/git/trees/{sha}?recursive=1", token, "repository tree")).json()
     files = {t["path"] for t in tree.get("tree", []) if t.get("type") == "blob"}
     prefix = f"{path}/" if path else ""
     found = []
     for f in sorted(files):
-        if not f.endswith("manifest.json") or not f.startswith(prefix):
+        if f.rsplit("/", 1)[-1] != "manifest.json" or not f.startswith(prefix):
             continue
         folder = f[: -len("manifest.json")].rstrip("/")
         rel = folder[len(prefix):] if prefix else folder
-        if rel.count("/") + (1 if rel else 0) > MAX_DEPTH:
-            continue
-        if f"{folder}/index.html" in files or (folder == "" and "index.html" in files):
+        if rel.count("/") + (1 if rel else 0) <= MAX_DEPTH and all(SEGMENT_RE.match(p) for p in folder.split("/") if p):
             found.append(folder)
     if not found:
-        trunc = " (the repository is too large to scan; link directly to a widget folder)" if tree.get("truncated") else ""
-        raise StoreError(f"no widget packages (manifest.json + index.html) found at this location{trunc}")
-    return found[:MAX_PACKAGES]
+        trunc = " (the repository is too large to scan; link directly to a plugin folder)" if tree.get("truncated") else ""
+        raise StoreError(f"no plugins (folders with a manifest.json) found at this location{trunc}")
+    # The ones with code first: other tools have a manifest.json too, and there is a limit.
+    return sorted(found, key=lambda d: not any((f"{d}/{n}" if d else n) in files for n in ("index.html", "script.py")))[:MAX_PACKAGES]
 
 
-async def fetch_package(client, owner, repo, sha, folder, token) -> tuple[dict, str]:
-    def raw(name):
+class NotAPlugin(StoreError):
+    """A manifest.json of something else, e.g. a browser extension."""
+
+
+async def fetch_package(client, owner, repo, sha, folder, token) -> dict:
+    """{kind, manifest, code}, not validated yet."""
+    async def raw(name, limit):
         p = f"{folder}/{name}" if folder else name
-        return f"{RAW}/{owner}/{repo}/{sha}/{quote(p)}"
+        r = await _get(client, f"{RAW}/{owner}/{repo}/{sha}/{quote(p)}", token, f"{folder or ''}/{name}".lstrip("/"), limit)
+        try:
+            return r.content.decode()
+        except UnicodeDecodeError:
+            raise StoreError(f"{name} is not a text file")
 
-    mr = await _get(client, raw("manifest.json"), token, f"{folder or '/'}/manifest.json")
-    if len(mr.content) > MAX_MANIFEST:
-        raise StoreError("manifest.json is too large")
+    where = f"{folder}/manifest.json".lstrip("/")
+    text = await raw("manifest.json", MAX_MANIFEST)
     try:
-        manifest = json.loads(mr.text)
-    except ValueError:
-        raise StoreError(f"{folder or '/'}/manifest.json is not valid JSON")
-    cr = await _get(client, raw("index.html"), token, f"{folder or '/'}/index.html")
-    if len(cr.content) > store.MAX_CODE:
-        raise StoreError("index.html exceeds 200 KB")
-    return manifest, cr.text
+        manifest = json.loads(text)
+    except (ValueError, RecursionError):
+        raise NotAPlugin(f"{where} is not valid JSON")
+    if not isinstance(manifest, dict) or manifest.get("kind", "widget") not in KINDS:
+        raise NotAPlugin(f"{where} is not a LabCanvas plugin; kind must be one of {', '.join(KINDS)}")
+    kind, code = manifest.get("kind", "widget"), None
+    if kind == "widget":
+        try:
+            code = await raw("index.html", store.MAX_CODE)
+        except StoreError as e:
+            raise NotAPlugin(str(e)) if "kind" not in manifest else e
+    elif kind == "task" and isinstance(manifest.get("task"), dict) and manifest["task"].get("kind") == "script":
+        code = await raw("script.py", tasks.MAX_SCRIPT)
+    return {"kind": kind, "manifest": manifest, "code": code}
+
+
+def validate(package: dict, name: str, tz: str) -> dict:
+    """What would be stored. `name`: the fallback for a package without one."""
+    m = package["manifest"]
+    if store.HIDDEN.search(json.dumps(m, ensure_ascii=False)):
+        raise StoreError("the manifest contains invisible characters that change how text is shown")
+    try:
+        info = store.validate_manifest({**m, "name": m.get("name") or name,
+                                        **({} if package["kind"] == "widget" else {"permissions": {}, "props": {}, "size": {}})}, name)
+        out = {"kind": package["kind"], "code": package["code"],
+               **{k: info[k] for k in ("name", "description", "version", "author", "homepage", "license") if k in info}}
+        if package["kind"] == "widget":
+            if not package["code"].strip():
+                raise StoreError("index.html is empty")
+            return {**out, "manifest": info, "permissions": info["permissions"]}
+        if package["kind"] == "theme":
+            return {**out, "vars": store.validate_theme(m.get("vars")), "permissions": {}}
+        t = m.get("task")
+        if not isinstance(t, dict) or not isinstance(t.get("spec", {}), dict):
+            raise StoreError('a task needs "task": {"kind", "schedule", "spec"}')
+        spec = {**t.get("spec", {}), **({"code": package["code"]} if t.get("kind") == "script" else {})}
+        _, kind, spec, schedule, tz = tasks.check(out["name"], t.get("kind"), spec, t.get("schedule"), tz)
+        return {**out, "permissions": tasks.permissions(kind, spec),
+                "task": {"kind": kind, "spec": spec, "schedule": schedule, "tz": tz,
+                         "when": "Always running" if schedule == tasks.ALWAYS else cron.describe(schedule)}}
+    except (AttributeError, TypeError, ValueError, KeyError, RecursionError) as e:
+        if isinstance(e, StoreError):
+            raise
+        raise StoreError("the manifest is not valid")
 
 
 # ---------- ids and origins ----------
@@ -142,106 +203,231 @@ def _origin_key(o: dict) -> tuple:
     return (o.get("owner", "").lower(), o.get("repo", "").lower(), o.get("path", ""))
 
 
+def installed(c) -> list[dict]:
+    """Everything that came from GitHub, of every kind."""
+    out = [{"kind": "widget", **{k: d.get(k) for k in ("id", "name", "description", "version", "author", "permissions", "origin")}}
+           for d in store.list_defs(c) if d["source"] == "installed" and isinstance(d.get("origin"), dict)]
+    out += [{"kind": "theme", "id": t["id"], "name": t["name"], "description": t["description"], "permissions": {},
+             "version": t["origin"].get("version"), "author": t["origin"].get("author"), "origin": t["origin"]}
+            for t in store.list_themes(c) if t["origin"]]
+    return out + [{"kind": "task", "id": t["id"], "name": t["title"], "description": t["origin"].get("description", ""),
+                   "version": t["origin"].get("version"), "author": t["origin"].get("author"), "origin": t["origin"],
+                   "permissions": t["permissions"], "on": t["on"]} for t in tasks.listing(c) if t["origin"]]
+
+
 def find_installed(c, owner, repo, path):
-    for d in store.list_defs(c):
-        if d["source"] == "installed" and isinstance(d.get("origin"), dict) and \
-                _origin_key(d["origin"]) == (owner.lower(), repo.lower(), path):
-            return d
-    return None
+    key = (owner.lower(), repo.lower(), path)
+    return next((p for p in installed(c) if _origin_key(p["origin"]) == key), None)
 
 
-def choose_id(c, manifest: dict, owner: str, repo: str, folder: str) -> str:
+def _same_kind(existing, kind):
+    if existing and existing["kind"] != kind:
+        raise StoreError(f"this is a {kind} now, but you installed it as a {existing['kind']}; remove that one first")
+
+
+def choose_id(c, kind: str, manifest: dict, owner: str, repo: str, folder: str) -> str:
     """Prefer the manifest's id, then the folder or repo name; prefix with the owner on collision."""
+    taken = (lambda i: store.get_theme(c, i)) if kind == "theme" else (lambda i: store.get_def(c, i, with_code=False))
     base = _slug(str(manifest.get("id") or (folder.split("/")[-1] if folder else repo)))
     for cand in (base, _slug(f"{owner}-{base}")):
-        if not store.get_def(c, cand, with_code=False):
+        if not taken(cand):
             return cand
     n = 2
-    while store.get_def(c, f"{base[:37]}-{n}", with_code=False):
+    while taken(f"{base[:37]}-{n}"):
         n += 1
     return f"{base[:37]}-{n}"
 
 
 # ---------- operations ----------
 
-async def preview(url: str) -> dict:
-    loc = parse_url(url)
-    token = _token()
-    async with httpx.AsyncClient(timeout=15.0, follow_redirects=True) as client:
-        ref, sha = await resolve(client, loc["owner"], loc["repo"], loc["ref"], token)
-        folders = await discover(client, loc["owner"], loc["repo"], sha, loc["path"], token)
-        packages = []
-        for folder in folders:
-            item = {"path": folder, "source_url": f"https://github.com/{loc['owner']}/{loc['repo']}/tree/{sha}/{folder}".rstrip("/")}
+def _client():
+    return httpx.AsyncClient(timeout=15.0, follow_redirects=True)
+
+
+def _find(kind: str, id_: str) -> dict:
+    with closing(store.db()) as c:
+        p = next((p for p in installed(c) if (p["kind"], p["id"]) == (kind, id_)), None)
+    if not p:
+        raise StoreError("this plugin is not installed")
+    return p
+
+
+async def preview(url: str = "", tz: str = "UTC", update: tuple[str, str] | None = None) -> dict:
+    """What is at a URL, or the newest version of an installed plugin (`update`: its kind and id)."""
+    if update:
+        loc = _find(*update)["origin"]
+        url = f"https://github.com/{loc['owner']}/{loc['repo']}" + (f"/tree/{loc['ref']}" if loc.get("ref") else "")
+    else:
+        loc = parse_url(url)
+    owner, repo, token = loc["owner"], loc["repo"], _token()
+    async with _client() as client:
+        ref, sha = await resolve(client, owner, repo, loc.get("ref"), token)
+        folders = [loc["path"]] if update else await discover(client, owner, repo, sha, loc["path"], token)
+        slots = asyncio.Semaphore(6)
+
+        async def look(folder):
+            item = {"path": folder, "source_url": f"https://github.com/{owner}/{repo}/tree/{sha}/{quote(folder)}".rstrip("/")}
             try:
-                manifest, code = await fetch_package(client, loc["owner"], loc["repo"], sha, folder, token)
+                async with slots:
+                    package = await fetch_package(client, owner, repo, sha, folder, token)
+                p = validate(package, (folder.split("/")[-1] or repo)[:60], tz)
                 with closing(store.db()) as c:
-                    existing = find_installed(c, loc["owner"], loc["repo"], folder)
-                    type_id = existing["id"] if existing else choose_id(c, manifest, loc["owner"], loc["repo"], folder)
-                m = store.validate_manifest(manifest, type_id)
-                item.update(manifest=m, code_bytes=len(code.encode()), type_id=type_id)
+                    existing = find_installed(c, owner, repo, folder)
+                _same_kind(existing, p["kind"])
+                item.update({k: p[k] for k in ("kind", "name", "description", "version", "author", "permissions") if k in p},
+                            code_bytes=len((p["code"] or "").encode()))
+                if p["kind"] == "task":
+                    item["task"] = {**p["task"], "spec": {k: v for k, v in p["task"]["spec"].items() if k != "code"}}
                 if existing:
                     item["installed"] = {"sha": existing["origin"].get("sha"), "permissions": existing["permissions"]}
+            except NotAPlugin as e:
+                if not update and len(folders) > 1:
+                    return None
+                item["error"] = str(e)
             except StoreError as e:
                 item["error"] = str(e)
-            packages.append(item)
-    return {"owner": loc["owner"], "repo": loc["repo"], "ref": ref, "sha": sha, "packages": packages}
+            return item
+
+        packages = [p for p in await asyncio.gather(*map(look, folders)) if p]
+    if not packages:
+        raise StoreError("no LabCanvas plugins found at this location")
+    return {"owner": owner, "repo": repo, "ref": ref, "sha": sha, "url": url, "packages": packages}
 
 
-async def install(url: str, sha: str, folder: str) -> dict:
-    """Install (or update) the package at `folder` exactly as it is at commit `sha`."""
+async def install(url: str, sha: str, folder: str, tz: str = "UTC") -> dict:
+    """Install (or update) the package at `folder` exactly as it is at commit `sha`. Returns {kind, id, name, updated}."""
     loc = parse_url(url)
     if not re.fullmatch(r"[0-9a-f]{40}", sha or ""):
         raise StoreError("install needs the commit sha shown in the preview")
     folder = (folder or "").strip("/")
     if any(p in (".", "..") or not SEGMENT_RE.match(p) for p in folder.split("/") if p):
         raise StoreError("invalid package path")
-    token = _token()
-    async with httpx.AsyncClient(timeout=15.0, follow_redirects=True) as client:
-        manifest, code = await fetch_package(client, loc["owner"], loc["repo"], sha, folder, token)
+    owner, repo, token = loc["owner"], loc["repo"], _token()
+    async with _client() as client:
+        package = await fetch_package(client, owner, repo, sha, folder, token)
+    p = validate(package, (folder.split("/")[-1] or repo)[:60], tz)
+    kind = p["kind"]
     with closing(store.db()) as c:
-        existing = find_installed(c, loc["owner"], loc["repo"], folder)
-        type_id = existing["id"] if existing else choose_id(c, manifest, loc["owner"], loc["repo"], folder)
-        origin = {"owner": loc["owner"], "repo": loc["repo"], "path": folder, "sha": sha,
+        existing = find_installed(c, owner, repo, folder)
+        _same_kind(existing, kind)
+        origin = {"owner": owner, "repo": repo, "path": folder, "sha": sha,
                   # keep tracking the branch/tag the user installed from, for update checks
                   "ref": loc["ref"] or (existing["origin"].get("ref") if existing else None)}
-        name = str(manifest.get("name") or type_id)[:60] if isinstance(manifest, dict) else type_id
-        with history.track(c, f"{'Updated' if existing else 'Installed'} {name} from GitHub"):
-            d = store.save_def(c, type_id, manifest, code, source="installed", origin=json.dumps(origin))
-        users = [w for w in store.list_widgets(c) if w["config"].get("type") == type_id]
-        d["instances_awaiting_permission"] = [w["id"] for w in users if any(w["pending"].values())]
-        d["updated"] = bool(existing)
-        return d
+        if kind != "widget":  # a widget has these in its manifest
+            origin.update({k: p[k] for k in ("description", "version", "author") if k in p})
+        with history.track(c, f"{'Updated' if existing else 'Installed'} the {kind} {p['name']} from GitHub"):
+            if kind == "task":
+                id_ = _save_task(c, existing, p, origin)
+            else:
+                id_ = existing["id"] if existing else choose_id(c, kind, package["manifest"], owner, repo, folder)
+                if kind == "theme":
+                    store.save_theme(c, id_, p["name"], p["description"], p["vars"], "installed", json.dumps(origin))
+                else:
+                    store.save_def(c, id_, p["manifest"], p["code"], source="installed", origin=json.dumps(origin))
+    return {"kind": kind, "id": id_, "name": p["name"], "updated": bool(existing)}
+
+
+def _save_task(c, existing, p, origin) -> str:
+    """An update keeps the title, time zone and schedule the owner chose. It turns the task off if it does something else now."""
+    t, title = p["task"], p["name"]
+    origin["schedule"] = t["schedule"]
+    schedule, tz, tid = t["schedule"], t["tz"], None
+    if existing:
+        old = tasks.get(c, existing["id"])
+        tid, title, tz = old["id"], old["title"], old["tz"]
+        if old["schedule"] != old["origin"].get("schedule") and tasks.ALWAYS not in (old["schedule"], schedule):
+            schedule = old["schedule"]
+    return tasks.save(c, tid, title, t["kind"], t["spec"], schedule, tz, origin=origin)["id"]
 
 
 async def check_updates() -> list[dict]:
-    """For each installed type, compare its commit with the latest commit of the ref it tracks."""
+    """For each installed plugin, compare its commit with the latest commit of the ref it tracks."""
     with closing(store.db()) as c:
-        installed = [d for d in store.list_defs(c) if d["source"] == "installed" and isinstance(d.get("origin"), dict)]
+        have = installed(c)
     token, out, latest = _token(), [], {}
-    async with httpx.AsyncClient(timeout=15.0, follow_redirects=True) as client:
-        for d in installed:
-            o = d["origin"]
+    async with _client() as client:
+        for p in have:
+            o = p["origin"]
             key = (o["owner"], o["repo"], o.get("ref"))
             try:
                 if key not in latest:
                     latest[key] = await resolve(client, o["owner"], o["repo"], o.get("ref"), token)
                 ref, sha = latest[key]
                 if sha != o.get("sha"):
-                    out.append({"id": d["id"], "ref": ref, "current": o.get("sha"), "latest": sha})
+                    out.append({"kind": p["kind"], "id": p["id"], "ref": ref, "current": o.get("sha"), "latest": sha})
             except StoreError as e:
-                out.append({"id": d["id"], "error": str(e)})
+                out.append({"kind": p["kind"], "id": p["id"], "error": str(e)})
     return out
 
 
-async def update(type_id: str) -> dict:
+def remove(kind: str, id_: str):
+    p = _find(kind, id_)
     with closing(store.db()) as c:
-        d = store.get_def(c, type_id, with_code=False)
-    if not d or d["source"] != "installed" or not isinstance(d.get("origin"), dict):
-        raise StoreError(f"{type_id!r} is not an installed widget")
-    o = d["origin"]
-    token = _token()
-    async with httpx.AsyncClient(timeout=15.0, follow_redirects=True) as client:
-        ref, sha = await resolve(client, o["owner"], o["repo"], o.get("ref"), token)
-    url = f"https://github.com/{o['owner']}/{o['repo']}" + (f"/tree/{o['ref']}" if o.get("ref") else "")
-    return await install(url, sha, o.get("path", ""))
+        with history.track(c, f"Removed the {kind} {p['name']}"):
+            if kind == "widget":
+                store.delete_def(c, id_, source="installed")
+            elif kind == "theme":
+                store.delete_theme(c, id_)
+            else:
+                tasks.delete(c, id_)
+
+
+# ---------- sharing ----------
+
+README = """# {name}
+
+{description}
+
+A {kind} for [LabCanvas](https://github.com/shahnshahmalik/labcanvas).
+
+## Install
+
+Push this folder to a GitHub repository, then in LabCanvas open **Plugins** and paste the URL of the
+repository or of this folder, e.g. `https://github.com/<you>/<repo>/tree/main/{id}`.
+
+## What it can do
+
+{permissions}
+"""
+
+
+def export(kind: str, id_: str) -> tuple[str, bytes]:
+    """(name, zip) of something on this dashboard as a package that is ready to publish."""
+    files = {}
+    with closing(store.db()) as c:
+        if kind == "widget":
+            d = store.get_def(c, id_)
+            if not d:
+                raise StoreError(f"widget type {id_!r} not found")
+            perms, folder, extra = d["permissions"], d["id"], {"size": d["size"], "permissions": d["permissions"], "props": d["props"]}
+            files["index.html"] = d["code"]
+        elif kind == "theme":
+            d = store.get_theme(c, id_)
+            if not d:
+                raise StoreError("theme not found")
+            perms, folder, extra = {}, d["id"], {"vars": d["vars"]}
+        elif kind == "task":
+            t = tasks.get(c, id_)
+            o = t["origin"] or {}
+            d = {"name": t["title"], **{k: o[k] for k in ("description", "version", "author") if k in o}}
+            perms, folder = tasks.permissions(t["kind"], t["spec"]), _slug(t["title"])
+            spec = dict(t["spec"])
+            if t["kind"] == "script":
+                files["script.py"] = spec.pop("code")
+            extra = {"task": {"kind": t["kind"], "schedule": t["schedule"], "spec": spec}}
+        else:
+            raise StoreError("unknown kind of plugin")
+    manifest = {"kind": kind, "id": folder, "name": d["name"], "description": d.get("description") or "",
+                "version": d.get("version") or "1.0.0", "author": d.get("author") or "",
+                **({k: d[k] for k in ("homepage", "license") if d.get(k)}), **extra}
+    lines = [f"- Contacts `{h}`" for h in perms.get("hosts", [])] + [f"- Uses the secret `{s}`" for s in perms.get("secrets", [])] + \
+        [f"- Controls the hardware `{x}`" for x in perms.get("devices", [])] + \
+        [f"- Can {store.CAPABILITIES[x]}" for x in perms.get("capabilities", [])]
+    files["manifest.json"] = json.dumps(manifest, indent=2, ensure_ascii=False) + "\n"
+    files["README.md"] = README.format(name=d["name"], description=d.get("description") or "", id=folder, kind=kind,
+                                       permissions="\n".join(lines) or "Nothing outside LabCanvas.")
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        for name, text in files.items():
+            z.writestr(f"{folder}/{name}", text)
+    return folder, buf.getvalue()

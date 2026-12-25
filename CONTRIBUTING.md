@@ -32,7 +32,7 @@ Preact and htm are vendored in `static/vendor/`.
 | `app/ai.py`, `app/ai_tools.py`, `app/prompt.md` | AI assistant: providers, tools, system prompt |
 | `app/ai_edit.py`, `app/prompt_edit.md`, `static/editor.js` | widget editor: AI edits a draft, preview, save |
 | `app/prompt_widgets.md` | widget-writing guide shared by both assistants |
-| `app/plugins.py` | installing widgets from GitHub |
+| `app/plugins.py`, `static/plugins.js` | installing widgets, themes and tasks from GitHub, and sharing them |
 | `app/system.py` | host stats and URL checks for system widgets |
 | `widgets/<id>/` | built-in widgets (`manifest.json` + `index.html`) |
 | `themes/*.json` | built-in themes (design tokens) |

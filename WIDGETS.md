@@ -2,8 +2,15 @@
 
 ## Package format
 
-A widget package is a folder with two files: `manifest.json` and `index.html`. The same format
-is used everywhere:
+A plugin is a folder with a `manifest.json`. Its `kind` says what else belongs to it:
+
+| `kind` | what is in the folder |
+|---|---|
+| `"widget"` (or no `kind`) | `index.html`, see below |
+| `"theme"` | nothing else; the manifest has `vars`, see [Themes, scripts and other tasks](#themes-scripts-and-other-tasks) |
+| `"task"` | `script.py` if the task is a script; the manifest has `task` |
+
+The widget format is used everywhere:
 
 | source | where it comes from | who may change it |
 |---|---|---|
@@ -15,31 +22,34 @@ Each type has a `revision` that increases on every change; open instances reload
 Permissions are always granted per instance by the user (the picker's Add, or the Allow bar),
 whoever wrote the widget, and a new version can never silently widen access.
 
-## Publishing a widget
+## Publishing a plugin
 
-1. Build it: write `manifest.json` + `index.html` by hand, or ask the assistant to make one.
-2. Export it: **+ Add widget → Library → Download .zip** gives you `<id>/manifest.json`,
-   `<id>/index.html` and a `README.md`. Fill in `author` and bump `version` in the manifest.
-3. Publish it: push the folder to a GitHub repository. One widget per repo (files at the root)
-   or a collection (one folder per widget, up to 3 levels deep) both work.
-4. Share the link. Others install it with **+ Add widget → Install from GitHub**, using any of:
-   - `https://github.com/you/repo` (default branch; shows every widget in the repo)
+1. Build it: write the files by hand, or ask the assistant to make one.
+2. Export it: **Plugins → Share what you made → Download .zip** gives you the folder with a `README.md`.
+   Fill in `author` and bump `version` in the manifest. Check that no password or private address is in it.
+3. Publish it: push the folder to a GitHub repository. One plugin per repo (files at the root)
+   or a collection (one folder per plugin, up to 3 levels deep) both work. A widget and the script
+   it needs belong in one repo: *Install all* installs them together.
+4. Share the link. Others paste it under **Plugins**, using any of:
+   - `https://github.com/you/repo` (default branch; shows every plugin in the repo)
    - `https://github.com/you/repo/tree/v1.0/weather-pro` (a tag or branch, one folder)
    - `https://github.com/you/repo/blob/main/weather-pro/manifest.json`
 
 How installing works:
 
 - **Preview, then install the same commit.** The preview resolves the branch/tag to a commit SHA
-  and shows name, author, version, permissions, size and a source link. Install fetches exactly
-  that commit, so what the user reviewed is what runs.
-- **Updates.** "Check for updates" compares each installed widget's commit with the latest commit
+  and shows name, author, version, permissions and a source link. A warning asks the user whether
+  they trust the owner. Install fetches exactly that commit, so what the user reviewed is what runs.
+- **Updates.** "Check for updates" compares each installed plugin's commit with the latest commit
   of the branch/tag it was installed from. Updating keeps the widget id and every placed instance;
-  any newly requested hosts or secrets show an Allow bar instead of being granted silently.
+  any newly requested hosts or secrets show an Allow bar instead of being granted silently. Updating a task
+  keeps the title and schedule the user chose, and turns it off if it does something else now. A task whose
+  code or request the user changed is theirs, and gets no more updates.
 - **Ids.** The manifest `id` (or folder name) is used; if taken, it is prefixed with the GitHub
   owner (e.g. `acme-weather`). Reinstalling from the same repo/folder updates the same id.
 - **Private repos** need a `GITHUB_TOKEN` secret; the server sends it only to GitHub's API and raw
   file hosts, never to widgets.
-- Limits: `index.html` up to 200 KB, `manifest.json` up to 64 KB, 50 packages per preview. Branch
+- Limits: `index.html` up to 200 KB, `script.py` up to 64 KB, `manifest.json` up to 64 KB, 50 packages per preview. Branch
   names containing `/` aren't supported in URLs; use a tag or another branch.
 
 ## manifest.json
@@ -96,6 +106,33 @@ An HTML fragment placed in `<body>`. The SDK is available as `window.hosted`:
 Style widgets only with theme tokens (see `themes/README.md`), e.g. `var(--text)`, `var(--surface)`,
 `var(--accent)`, `var(--font-display)`; they are set on `:root` and update live when the user
 switches themes. `.muted`, `.error` and `.label` classes are predefined. Uncaught errors are shown on the widget.
+
+## Themes, scripts and other tasks
+
+`name`, `description`, `version`, `author`, `homepage` and `license` work as for widgets.
+
+```json
+{ "kind": "theme", "name": "Forest", "vars": { "--accent": "#7ddf9a", "--bg": "#0b130e" } }
+```
+
+The tokens are listed in [themes/README.md](themes/README.md).
+
+```json
+{
+  "kind": "task",
+  "name": "Room sensor",
+  "task": {
+    "kind": "script",
+    "schedule": "always",
+    "spec": { "devices": ["/dev/i2c-1"], "hosts": ["api.example.com"], "secrets": ["MY_TOKEN"] }
+  }
+}
+```
+
+The code is in `script.py`; what it can use is in the README under [Scripts](README.md#scripts). `schedule` is
+`"always"` (scripts only) or a cron expression, in the time zone of whoever installs it. The other kinds of task are
+`"request"` with `{"method", "url", "headers", "body"}` and `"cleanup"` with `{"days": {"build-cache": 7}}`
+(also `images` and `logs`). Never put a password in a manifest: use `{{secret.NAME}}`, and each user sets their own.
 
 ## Security model
 

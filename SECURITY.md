@@ -40,6 +40,10 @@ hosts or secrets it wasn't granted, or obtain the AI provider key.
   memory, files and processes; `tests/check_runner.py` tries to get around them on every change. LabCanvas fills in
   secrets, so a script never sees them, unless an allowed host sends them back. Scripts share the kernel with
   your server, like every container: read the code before you turn one on.
+- Plugins are other people's code, and LabCanvas can't tell a good one from a bad one. It limits what they
+  can do: installing one grants and starts nothing, permissions and tasks are approved separately, and updates never
+  happen on their own. The assistant can't install plugins. A malicious theme can't run code, but it can make
+  text hard to read.
 - A task runs only after you turn it on, and only in the version you
   saw. A task that calls a URL can reach only the host in that URL, and only use the secrets it names.
 - Removed widgets keep their stored data while the undo history can bring them back. *Clear history*

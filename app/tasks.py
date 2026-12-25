@@ -83,6 +83,8 @@ def _script_spec(spec: dict) -> dict:
         raise StoreError("a script needs code")
     if len(code) > MAX_SCRIPT:
         raise StoreError("a script is limited to 64 KB")
+    if store.HIDDEN.search(code):
+        raise StoreError("the code contains invisible characters that can make it look different from what it does")
     try:
         compile(code, "script", "exec")  # only checks the syntax
     except SyntaxError as e:
@@ -128,6 +130,7 @@ def _task(r) -> dict:
     t["spec"] = json.loads(r["spec"])
     t["version"] = _version(t["kind"], t["spec"], t["schedule"], t["tz"])
     t["on"] = r["approved"] == t["version"]
+    t["origin"] = json.loads(r["origin"]) if r["origin"] else None  # where it was installed from
     return t
 
 
@@ -154,8 +157,8 @@ def listing(c) -> list[dict]:
     return out
 
 
-def save(c, tid: str | None, title, kind, spec, schedule, tz) -> dict:
-    """Create or change a task. It has to be turned on (again) if anything but the title changed."""
+def check(title, kind, spec, schedule, tz) -> tuple:
+    """The same values, tidied up. Raises StoreError if they don't make a task."""
     title = str(title or "").strip()[:80]
     if not title:
         raise StoreError("the task needs a title")
@@ -171,17 +174,29 @@ def save(c, tid: str | None, title, kind, spec, schedule, tz) -> dict:
             raise StoreError("only a script can run always; this needs a schedule")
     elif cron.next_run(schedule, tz, time.time()) is None:
         raise StoreError("this schedule never runs")
-    values = (title, kind, json.dumps(spec), schedule, tz)
+    return title, kind, spec, schedule, tz
+
+
+def save(c, tid: str | None, title, kind, spec, schedule, tz, origin: dict | None = None) -> dict:
+    """Create or change a task. It has to be turned on (again) if anything but the title changed.
+
+    `origin`: set when it is installed or updated from GitHub. An installed task whose spec is
+    changed by hand is no longer that plugin: an update would silently undo the change."""
+    title, kind, spec, schedule, tz = check(title, kind, spec, schedule, tz)
+    if tid and not origin:
+        old = get(c, tid)
+        origin = old["origin"] if (old["kind"], old["spec"]) == (kind, spec) else None
+    values = (title, kind, json.dumps(spec), schedule, tz, json.dumps(origin) if origin else None)
     if tid:
         get(c, tid)
-        c.execute("UPDATE tasks SET title=?, kind=?, spec=?, schedule=?, tz=? WHERE id=?", (*values, tid))
+        c.execute("UPDATE tasks SET title=?, kind=?, spec=?, schedule=?, tz=?, origin=? WHERE id=?", (*values, tid))
         if not get(c, tid)["on"]:
             c.execute("UPDATE tasks SET approved=NULL WHERE id=?", (tid,))  # changing it back doesn't turn it on
     else:
         if c.execute("SELECT COUNT(*) FROM tasks").fetchone()[0] >= MAX_TASKS:
             raise StoreError(f"there can be at most {MAX_TASKS} tasks")
         tid = "t" + uuid.uuid4().hex[:8]
-        c.execute("INSERT INTO tasks (title, kind, spec, schedule, tz, id) VALUES (?,?,?,?,?,?)", (*values, tid))
+        c.execute("INSERT INTO tasks (title, kind, spec, schedule, tz, origin, id) VALUES (?,?,?,?,?,?,?)", (*values, tid))
     c.commit()
     return get(c, tid)
 
