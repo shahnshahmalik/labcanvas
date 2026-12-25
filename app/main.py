@@ -7,7 +7,7 @@ import mimetypes
 import secrets as pysecrets
 import time
 import zipfile
-from contextlib import closing
+from contextlib import closing, nullcontext
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request
@@ -15,7 +15,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, Response, StreamingRes
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import __version__, ai, ai_edit, auth, plugins, store, system
+from . import __version__, ai, ai_edit, auth, helper_client, history, plugins, store, system
 from .proxy import ProxyError, proxy_request
 from .store import StoreError, db
 
@@ -71,6 +71,11 @@ async def require_login(request: Request, call_next):
 async def auth_error(_, e: auth.AuthError):
     headers = {"Retry-After": str(e.retry_after)} if e.retry_after else None
     return JSONResponse({"detail": e.detail}, status_code=e.status, headers=headers)
+
+
+@app.exception_handler(helper_client.HelperError)
+async def helper_error(_, e: helper_client.HelperError):
+    return JSONResponse({"detail": e.detail}, status_code=e.status)
 
 
 @app.exception_handler(StoreError)
@@ -139,6 +144,26 @@ def auth_logout(request: Request):
     return res
 
 
+# ---------- undo history ----------
+
+@app.get("/api/history")
+def list_history():
+    with closing(db()) as c:
+        return history.entries(c)
+
+
+@app.post("/api/history/{entry_id}/undo")
+def undo(entry_id: int):
+    """Put the dashboard back to how it was before this entry. Not exposed to the AI."""
+    with closing(db()) as c:
+        return history.go_back(c, entry_id)
+
+
+@app.delete("/api/history", status_code=204)
+def clear_history():
+    with closing(db()) as c:
+        history.clear(c)
+
 
 # ---------- widget types ----------
 
@@ -157,7 +182,8 @@ def delete_def(type_id: str):
             raise StoreError(f"widget type {type_id!r} not found")
         if d["source"] == "builtin":
             raise StoreError("builtin widget types cannot be removed")
-        store.delete_def(c, type_id, source=d["source"])
+        with history.track(c, f"Removed the widget type {d['name']}"):
+            store.delete_def(c, type_id, source=d["source"])
 
 
 PACKAGE_README = """# {name}
@@ -270,34 +296,41 @@ def list_widgets():
 def create_widget(w: Widget):
     with closing(db()) as c:
         # Adding from the picker is the user's consent to the type's declared permissions.
-        return store.create_widget(c, w.title, w.config, {"x": w.x, "y": w.y, "w": w.w, "h": w.h}, grant=True)
+        with history.track(c, f"Added {w.title}"):
+            return store.create_widget(c, w.title, w.config, {"x": w.x, "y": w.y, "w": w.w, "h": w.h}, grant=True)
 
 
 @app.put("/api/widgets/{wid}")
-def update_widget(wid: str, w: Widget):
+def update_widget(wid: str, w: Widget, by_widget: bool = False):
+    """`by_widget`: the widget saved its own settings, which would only clutter the undo history."""
     with closing(db()) as c:
-        # Layout overlap is enforced client-side during drag; the grid UI never sends overlaps.
-        return store.update_widget(c, wid, w.title, {"x": w.x, "y": w.y, "w": w.w, "h": w.h}, w.config,
-                                   check_overlap=False)
+        with nullcontext() if by_widget else history.track(c, f"Changed the settings of {w.title}"):
+            # Layout overlap is enforced client-side during drag; the grid UI never sends overlaps.
+            return store.update_widget(c, wid, w.title, {"x": w.x, "y": w.y, "w": w.w, "h": w.h}, w.config,
+                                       check_overlap=False)
 
 
 @app.put("/api/layout", status_code=204)
-def save_layout(rects: list[Rect]):
+def save_layout(rects: list[Rect], auto: bool = False):
+    """`auto`: the page closed gaps by itself after another change."""
     with closing(db()) as c:
-        store.save_layout(c, [r.model_dump() for r in rects])
+        with history.track(c, "Changed the layout", group="layout", window=history.LAYOUT_WINDOW, auto=auto):
+            store.save_layout(c, [r.model_dump() for r in rects])
 
 
 @app.post("/api/widgets/{wid}/grant")
 def grant_widget(wid: str):
     """User clicked Allow. Not exposed to the AI."""
     with closing(db()) as c:
-        return store.grant_widget(c, wid)
+        with history.track(c, f"Allowed the permissions of {store.get_widget_row(c, wid)['title']}"):
+            return store.grant_widget(c, wid)
 
 
 @app.delete("/api/widgets/{wid}", status_code=204)
 def delete_widget(wid: str):
     with closing(db()) as c:
-        store.delete_widget(c, wid)
+        with history.track(c, f"Removed {store.get_widget_row(c, wid)['title']}"):
+            store.delete_widget(c, wid)
 
 
 # ---------- theme ----------
@@ -323,7 +356,9 @@ class ThemeIn(BaseModel):
 @app.put("/api/theme")
 def put_theme(t: ThemeIn):
     with closing(db()) as c:
-        return store.set_active_theme(c, t.id, t.overrides)
+        name = (store.get_theme(c, t.id) or {}).get("name", t.id)
+        with history.track(c, f"Switched the theme to {name}"):
+            return store.set_active_theme(c, t.id, t.overrides)
 
 
 # ---------- secrets (write-only) ----------
@@ -442,6 +477,20 @@ async def widget_ping(wid: str, body: PingIn):
     return await system.ping(urls)
 
 
+@app.get("/api/widgets/{wid}/containers")
+async def widget_containers(wid: str):
+    with closing(db()) as c:
+        require_capability(c, wid, "containers")
+    return await helper_client.containers()
+
+
+@app.get("/api/widgets/{wid}/logs")
+async def widget_logs(wid: str, container: str, tail: int = 100, since: int = 0):
+    with closing(db()) as c:
+        require_capability(c, wid, "logs")
+    return await helper_client.logs(container, tail, since)
+
+
 # ---------- widget editor ----------
 
 @app.get("/api/widgets/{wid}/source")
@@ -468,7 +517,8 @@ class SourceIn(BaseModel):
 @app.put("/api/widgets/{wid}/source")
 def save_widget_source(wid: str, body: SourceIn):
     with closing(db()) as c:
-        return store.save_widget_source(c, wid, body.manifest, body.code)
+        with history.track(c, f"Edited the code of {store.get_widget_row(c, wid)['title']}"):
+            return store.save_widget_source(c, wid, body.manifest, body.code)
 
 
 class EditChatIn(BaseModel):

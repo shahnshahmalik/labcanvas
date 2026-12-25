@@ -1,0 +1,62 @@
+<style>
+  body { display: flex; flex-direction: column; gap: 8px; overflow: hidden; }
+  .bar { display: flex; gap: 8px; }
+  select, input { background: var(--surface); color: var(--text); border: 1px solid var(--border); padding: 5px 8px;
+    border-radius: calc(var(--radius) * .6); font: 13px var(--font); min-width: 0; }
+  select { max-width: 50%; } input { flex: 1; }
+  #log { flex: 1; min-height: 0; overflow: auto; background: var(--surface); border-radius: calc(var(--radius) * .6); padding: 8px;
+    font: 11.5px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .t { color: var(--muted); margin-right: 8px; } .err { color: var(--warning); }
+</style>
+<div class="bar">
+  <select id="pick" aria-label="Container"><option value="">Choose a container</option></select>
+  <input id="filter" placeholder="Filter…" aria-label="Filter lines">
+</div>
+<div id="log" class="muted">Loading…</div>
+<script>
+  const $ = (id) => document.getElementById(id), log = $("log"), pick = $("pick"), filter = $("filter");
+  const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+  const say = (text, cls = "muted") => { log.className = cls; log.textContent = text; };
+  let lines = [], shown = "";
+
+  function render() {
+    const want = filter.value.trim().toLowerCase();
+    const list = want ? lines.filter((l) => l.text.toLowerCase().includes(want)) : lines;
+    if (!list.length) return say(lines.length ? "No line matches the filter." : "This log is empty.");
+    const atEnd = log.scrollHeight - log.scrollTop - log.clientHeight < 30 || log.className;
+    log.className = "";
+    // Remove terminal color codes: they are unreadable as text.
+    log.innerHTML = list.map((l) => `<div class="${l.stream === "stderr" ? "err" : ""}"><span class="t">${
+      l.time ? new Date(l.time).toLocaleTimeString([], { hour12: false }) : ""}</span>${esc(l.text.replace(/\x1b\[[0-9;]*[A-Za-z]/g, ""))}</div>`).join("");
+    if (atEnd) log.scrollTop = log.scrollHeight;
+  }
+
+  hosted.ready.then((h) => {
+    let stop;
+    const options = async () => {
+      const names = (await h.containers()).map((c) => c.name);
+      const cur = h.props.container;
+      pick.innerHTML = '<option value="">Choose a container</option>' +
+        [...new Set([...(cur ? [cur] : []), ...names])].map((n) => `<option>${esc(n)}</option>`).join("");
+      pick.value = cur;
+    };
+    const load = async () => {
+      const name = h.props.container;
+      if (!name) return say("Choose a container to see its log.");
+      try {
+        const r = await h.logs(name, { tail: Math.min(500, Number(h.props.lines) || 100) });
+        if (name !== h.props.container) return;
+        if (name !== shown) { shown = name; log.className = "muted"; }
+        lines = r.lines; render();
+      } catch (e) { say(e.message, "error"); }
+    };
+    const start = () => {
+      stop?.();
+      options().catch((e) => say(e.message, "error"));
+      stop = h.every(Math.max(2, Number(h.props.interval) || 3) * 1000, load);
+    };
+    pick.addEventListener("change", () => { say("Loading…"); h.setProps({ container: pick.value }).catch((e) => say(e.message, "error")); });
+    filter.addEventListener("input", render);
+    start(); h.onProps(start);
+  });
+</script>

@@ -1,0 +1,11 @@
+{
+  "name": "Container logs",
+  "description": "Follow a container's log live, with a filter. Needs the LabCanvas helper.",
+  "size": { "w": 6, "h": 4 },
+  "permissions": { "capabilities": ["containers", "logs"] },
+  "props": {
+    "container": { "type": "string", "label": "Container (or pick one in the widget)", "default": "" },
+    "lines": { "type": "number", "label": "Lines to show (up to 500)", "default": 100 },
+    "interval": { "type": "number", "label": "Update every (seconds)", "default": 3 }
+  }
+}

@@ -1,4 +1,5 @@
-# docker compose up -d   ->   http://localhost:8080
+# docker compose up -d                      ->   http://localhost:8080
+# docker compose --profile helper up -d     ->   also show containers and their logs
 services:
   labcanvas:
     image: ghcr.io/shahnshahmalik/labcanvas:latest
@@ -9,6 +10,7 @@ services:
       - "8080:8080"
     volumes:
       - labcanvas-data:/data
+      - labcanvas-helper:/run/labcanvas   # how it reaches the helper below
       # Optional: let the Disks widget see host drives (read-only), then list them below.
       # - /:/hostfs:ro
     # environment:
@@ -17,5 +19,23 @@ services:
     #   LABCANVAS_DISK_PATHS: /hostfs
     hostname: homelab   # shown by the System info widget
 
+  # Optional. The only part that may talk to Docker: it can list containers and read their logs,
+  # nothing else, and it has no network. LabCanvas itself never gets the Docker socket.
+  helper:
+    profiles: [helper]
+    image: ghcr.io/shahnshahmalik/labcanvas:latest
+    # build: .
+    container_name: labcanvas-helper
+    command: python -m app.helper
+    restart: unless-stopped
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - labcanvas-helper:/run/labcanvas
+
 volumes:
   labcanvas-data:
+  labcanvas-helper:

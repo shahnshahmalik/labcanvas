@@ -53,6 +53,21 @@ jobs:
           test "$(code localhost:8081/api/widgets)" = 401
           test "$(login setup 'another good password')" = 200
 
+      - name: Helper reads containers and logs, and nothing else
+        run: |
+          docker compose config -q && docker compose --profile helper config -q
+          sed -i 's|image: ghcr.io/.*|image: labcanvas:ci|; s|"8080:8080"|"8082:8080"|; s|container_name: labcanvas$|container_name: lc-app|' compose.yaml
+          docker compose --profile helper up -d
+          for i in $(seq 30); do curl -sf localhost:8082/ >/dev/null && break; sleep 1; done
+          api() { curl -sf -b jar2 -c jar2 -H 'X-LabCanvas: 1' "localhost:8082/api$1" "${@:2}"; }
+          api /auth/setup --json '{"password": "correct horse battery"}'
+          wid=$(api /widgets --json '{"title":"Logs","x":0,"y":50,"w":6,"h":4,"config":{"type":"container-logs","props":{}}}' | jq -r .id)
+          api "/widgets/$wid/containers" | jq -e 'map(select(.name == "labcanvas-helper" and .state == "running")) | length == 1'
+          api "/widgets/$wid/logs?container=labcanvas-helper" | jq -e '.lines[0].text | contains("helper listening")'
+          test "$(docker inspect lc-app --format '{{json .Mounts}}' | grep -c docker.sock)" = 0
+          docker stats --no-stream labcanvas-helper lc-app
+          time docker stop labcanvas-helper
+
       - name: Server logs
         if: always()
         run: docker logs labcanvas || true

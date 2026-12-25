@@ -1,7 +1,7 @@
 import { h, render } from "preact";
 import { useState, useEffect, useRef } from "preact/hooks";
 import htm from "htm";
-import { api } from "/api.js";
+import { api, logQuery } from "/api.js";
 import { Chat } from "/chat.js";
 import { Editor } from "/editor.js";
 import { Account, Gate } from "/login.js";
@@ -78,7 +78,7 @@ function App({ auth }) {
   const setWidgets = (list) => { latest.current = list; setWidgetsState(list); };
   const [defs, setDefs] = useState({});
   const [secretNames, setSecretNames] = useState([]);
-  const [modal, setModal] = useState(null); // "picker" | "secrets" | "account" | null
+  const [modal, setModal] = useState(null); // "picker" | "secrets" | "history" | "account" | null
   const [editing, setEditing] = useState(null); // widget id with settings open
   const [frameErrors, setFrameErrors] = useState({}); // wid -> message
   const [drag, setDrag] = useState(null);
@@ -95,23 +95,30 @@ function App({ auth }) {
 
   // Show a new layout and save the widgets whose place differs from `before` (what the server has).
   const saves = useRef(Promise.resolve());
-  const applyLayout = (before, after) => {
+  // `auto`: the page is only closing gaps after another change, so undoing that change covers both.
+  const applyLayout = (before, after, auto = false) => {
     setWidgets(after);
     const old = Object.fromEntries(before.map((w) => [w.id, w]));
     const moved = after.filter((w) => ["x", "y", "w", "h"].some((k) => old[w.id]?.[k] !== w[k]));
     if (!moved.length) return;
     const rects = moved.map(({ id, x, y, w, h }) => ({ id, x, y, w, h }));
     // One at a time: with overlapping requests an older layout could be stored last.
-    return (saves.current = saves.current.then(() => api("/layout", "PUT", rects))
+    return (saves.current = saves.current.then(() => api("/layout" + (auto ? "?auto=1" : ""), "PUT", rects))
       .catch((e) => alert("Could not save the layout: " + e.message)));
+  };
+
+  // A removed widget can come back (undo) with the same frame key, so its load count must start over.
+  const forgetFrame = (id) => {
+    delete frames.current[id];
+    for (const k of Object.keys(loads.current)) if (k.startsWith(id + ":")) delete loads.current[k];
   };
 
   const refresh = async () => {
     const [ws, ds, th, tl] = await Promise.all([api("/widgets"), api("/widget-defs"), api("/theme"), api("/themes")]);
     setThemes(tl);
-    for (const k of Object.keys(frames.current)) if (!ws.some((w) => w.id === k)) delete frames.current[k];
+    for (const k of Object.keys(frames.current)) if (!ws.some((w) => w.id === k)) forgetFrame(k);
     setDefs(Object.fromEntries(ds.map((d) => [d.id, d])));
-    applyLayout(ws, settle(ws));
+    applyLayout(ws, settle(ws), true);
     setTheme(th);
   };
   useEffect(() => {
@@ -142,8 +149,8 @@ function App({ auth }) {
 
   useEffect(() => { latest.current.forEach(pushUpdate); }, [secretNames, defs]);
 
-  const saveWidget = async (w) => {
-    const saved = await api("/widgets/" + w.id, "PUT", w);
+  const saveWidget = async (w, byWidget = false) => {
+    const saved = await api("/widgets/" + w.id + (byWidget ? "?by_widget=1" : ""), "PUT", w);
     setWidgets(latest.current.map((x) => (x.id === w.id ? saved : x)));
     pushUpdate(saved);
     return saved;
@@ -156,6 +163,8 @@ function App({ auth }) {
     "storage.remove": (w, p) => api(`/widgets/${w.id}/storage/${encodeURIComponent(p.key)}`, "DELETE"),
     system: (w) => api(`/widgets/${w.id}/system`),
     ping: (w, p) => api(`/widgets/${w.id}/ping`, "POST", { urls: (p.urls || []).slice(0, 40) }),
+    containers: (w) => api(`/widgets/${w.id}/containers`),
+    logs: (w, p) => api(`/widgets/${w.id}/logs?${logQuery(p)}`),
     open: async (w, p) => {
       // A user click inside the frame also activates this page (activation propagates to
       // ancestors), so requiring it means a widget cannot open tabs on its own.
@@ -167,7 +176,7 @@ function App({ auth }) {
     },
     "props.set": async (w, p) => {
       const props = { ...(w.config.props || {}), ...(p.props || {}) };
-      await saveWidget({ ...w, config: { ...w.config, props } });
+      await saveWidget({ ...w, config: { ...w.config, props } }, true);
       return null;
     },
   };
@@ -227,17 +236,16 @@ function App({ auth }) {
         if (!cur.some((o) => overlaps(cand, o))) {
           const created = await api("/widgets", "POST", { title: def.name, ...cand, config: { type: def.id, props: {} } });
           const all = [...latest.current, created];
-          return applyLayout(all, settle(all));
+          return applyLayout(all, settle(all), true);
         }
       }
   };
 
   const remove = async (id) => {
     await api("/widgets/" + id, "DELETE");
-    delete frames.current[id];
-    delete loads.current[id];
+    forgetFrame(id);
     const left = latest.current.filter((w) => w.id !== id);
-    applyLayout(left, settle(left));
+    applyLayout(left, settle(left), true);
   };
 
   const reload = (id) => setNonces((n) => ({ ...n, [id]: (n[id] || 0) + 1 }));
@@ -304,6 +312,7 @@ function App({ auth }) {
                 onChange=${async (e) => setTheme(await api("/theme", "PUT", { id: e.currentTarget.value }))}>
           ${themes.map((t) => html`<option value=${t.id}>${t.name}${t.source !== "builtin" ? " (custom)" : ""}</option>`)}
         </select>
+        <button class="ghost" title="See and undo changes" onClick=${() => setModal("history")}>History</button>
         <button class="ghost" onClick=${() => setModal("secrets")}>Secrets</button>
         ${auth.enabled && html`<button class="ghost" onClick=${() => setModal("account")}>Account</button>`}
         <button class="ghost" onClick=${() => setModal("picker")}>+ Add widget</button>
@@ -372,8 +381,51 @@ function App({ auth }) {
         onClose=${() => setModal(null)} onAdd=${(d) => { add(d); setModal(null); }} />`}
     ${modal === "secrets" && html`<${Secrets} names=${secretNames} defs=${Object.values(defs)}
         onChange=${setSecretNames} onClose=${() => setModal(null)} />`}
+    ${modal === "history" && html`<${History} beforeUndo=${() => saves.current} onUndone=${refresh} onClose=${() => setModal(null)} />`}
     ${modal === "account" && html`<${Modal} title="Account" onClose=${() => setModal(null)}>
         <${Account} managed=${auth.managed} /><//>`}`;
+}
+
+const ago = (seconds) => {
+  const m = Math.round((Date.now() / 1000 - seconds) / 60);
+  if (m < 1) return "just now";
+  if (m < 60) return `${m} min ago`;
+  if (m < 1440) return `${Math.round(m / 60)} h ago`;
+  return new Date(seconds * 1000).toLocaleDateString();
+};
+
+function History({ beforeUndo, onUndone, onClose }) {
+  const [list, setList] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState(null);
+  const run = async (fn) => {
+    setBusy(true); setErr(null);
+    try { await fn(); setList(await api("/history")); } catch (x) { setErr(x.message); } finally { setBusy(false); }
+  };
+  useEffect(() => { run(async () => {}); }, []);
+  const undo = (e, i) => {
+    if (i > 0 && !confirm(`This undoes the last ${i + 1} changes, up to and including “${e.label}”. You can undo it again afterwards.`)) return;
+    run(async () => { await beforeUndo(); await api(`/history/${e.id}/undo`, "POST"); await onUndone(); });
+  };
+  const clear = () => {
+    if (confirm("Delete the whole history? Your dashboard stays as it is, but earlier changes can't be undone anymore."))
+      run(() => api("/history", "DELETE"));
+  };
+  return html`<${Modal} title="History" onClose=${onClose}>
+    <p class="muted small">Changes to widgets, layout and themes, newest first. Secrets and what you typed into widgets are not part of it.</p>
+    ${err && html`<div class="error small">${err}</div>`}
+    ${list?.length === 0 && html`<p class="muted">No changes yet.</p>`}
+    <ul class="history-list">
+      ${(list || []).map((e, i) => html`<li key=${e.id}>
+        <div class="def-main">
+          <div class="history-label" title=${e.label}>${e.actor === "assistant" && html`<span class="tag">✦ Assistant</span> `}${e.label}</div>
+          <div class="muted small">${ago(e.time)}</div>
+        </div>
+        <button class=${i ? "ghost small" : "small"} disabled=${busy} onClick=${() => undo(e, i)}>${i ? "Undo to here" : "Undo"}</button>
+      </li>`)}
+    </ul>
+    ${list?.length > 0 && html`<button class="ghost small" disabled=${busy} onClick=${clear}>Clear history</button>`}
+  <//>`;
 }
 
 function Modal({ title, onClose, children }) {
@@ -390,6 +442,8 @@ function Modal({ title, onClose, children }) {
 const CAPABILITY_LABELS = {
   system: "Read system stats (CPU, memory, disks, temperature)",
   ping: "Check whether URLs are reachable",
+  containers: "See your containers (names, images, status, ports)",
+  logs: "Read the logs of every container, which can include passwords and other private data",
 };
 const permissionSummary = (p) => [
   ...(p.hosts || []),

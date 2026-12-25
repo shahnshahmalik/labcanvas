@@ -1,0 +1,11 @@
+{
+  "name": "Containers",
+  "description": "Your Docker containers with their status and health. Needs the LabCanvas helper.",
+  "size": { "w": 4, "h": 4 },
+  "permissions": { "capabilities": ["containers"] },
+  "props": {
+    "show": { "type": "select", "label": "Show", "default": "all", "options": ["all", "running", "problems"] },
+    "ports": { "type": "boolean", "label": "Show published ports", "default": true },
+    "interval": { "type": "number", "label": "Update every (seconds)", "default": 10 }
+  }
+}

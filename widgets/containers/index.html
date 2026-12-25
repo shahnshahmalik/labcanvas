@@ -1,0 +1,46 @@
+<style>
+  .sum { display: flex; gap: 14px; align-items: baseline; margin-bottom: 8px; }
+  .sum b { font: 600 22px var(--font-display); margin-right: 4px; }
+  .sum .bad { color: var(--danger); }
+  .c { display: flex; align-items: center; gap: 9px; padding: 6px 8px; margin-bottom: 4px; background: var(--surface);
+    border-radius: calc(var(--radius) * .6); }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); flex-shrink: 0; }
+  .dot.ok { background: var(--success); } .dot.warn { background: var(--warning); } .dot.bad { background: var(--danger); }
+  .txt { min-width: 0; flex: 1; }
+  .txt div { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .st { font-size: 11px; }
+  .ports { font-size: 11px; flex-shrink: 0; }
+</style>
+<div id="out" class="muted">Loading…</div>
+<script>
+  const out = document.getElementById("out");
+  const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+  const level = (c) =>
+    c.health === "unhealthy" || c.state === "dead" || c.state === "restarting" ? "bad"
+    : c.state === "running" ? (c.health === "starting" ? "warn" : "ok")
+    : c.state === "exited" && !/^Exited \(0\)/.test(c.status) ? "bad" : "";
+
+  function render(h, all) {
+    const running = all.filter((c) => c.state === "running").length, bad = all.filter((c) => level(c) === "bad").length;
+    const list = all.filter((c) => h.props.show === "running" ? c.state === "running" : h.props.show === "problems" ? level(c) === "bad" : true);
+    out.className = "";
+    out.innerHTML = `<div class="sum"><span><b>${running}</b><span class="muted">of ${all.length} running</span></span>
+      ${bad ? `<span class="bad"><b>${bad}</b>need${bad === 1 ? "s" : ""} attention</span>` : ""}</div>` +
+      (list.map((c) => {
+        const ports = [...new Set(c.ports.filter((p) => p.public).map((p) => p.public))];
+        return `<div class="c" title="${esc(c.image)}"><span class="dot ${level(c)}"></span>
+          <div class="txt"><div>${esc(c.name)}</div><div class="st muted">${esc(c.status)}</div></div>
+          ${h.props.ports && ports.length ? `<span class="ports muted">${ports.map((p) => ":" + p).join(" ")}</span>` : ""}</div>`;
+      }).join("") || `<div class="muted">${h.props.show === "problems" ? "No problems." : "No containers."}</div>`);
+  }
+
+  hosted.ready.then((h) => {
+    let stop;
+    const load = async () => {
+      try { render(h, await h.containers()); }
+      catch (e) { out.className = "error"; out.textContent = e.message; }
+    };
+    const start = () => { stop?.(); stop = h.every(Math.max(3, Number(h.props.interval) || 10) * 1000, load); };
+    start(); h.onProps(start);
+  });
+</script>
