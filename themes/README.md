@@ -21,7 +21,7 @@ the look.
 | `--border` | input and divider lines |
 | `--text`, `--muted` | primary and secondary text |
 | `--accent`, `--accent-text` | buttons, highlights, and the text on them |
-| `--danger`, `--warning`, `--success` | errors, attention, OK states |
+| `--danger`, `--warning`, `--success` | errors, attention, OK states. Keep them clearly different from `--accent`. Widgets also get `--warning-fill`, a brighter `--warning` for bars and dots |
 | `--radius` | corner radius of cards (smaller elements derive from it) |
 | `--button-radius` | corner radius of buttons (`999px` for pills) |
 | `--font` | font stack |

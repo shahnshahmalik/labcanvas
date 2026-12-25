@@ -49,5 +49,34 @@ class DisksTest(unittest.TestCase):
             self.assertEqual(self.disks(), (["/data"], False))
 
 
+class MachineTest(unittest.TestCase):
+    """What a container can't know about its machine must not be shown as if it were the machine's."""
+
+    def info(self, container, comm, links):
+        files = {"/proc/2/comm": comm, "/proc/loadavg": "0.14 0.35 0.40 3/1667 85"}
+        for name, (here, peer) in links.items():
+            files[f"/sys/class/net/{name}/ifindex"], files[f"/sys/class/net/{name}/iflink"] = here, peer
+        addrs = {n: [NS(family=system.socket.AF_INET, address="172.20.0.2")] for n in links}
+        with patch.object(system, "_in_container", lambda: container), patch.object(system, "_read", files.get), \
+                patch.object(system.psutil, "net_if_addrs", lambda: addrs), patch.object(system.psutil, "pids", lambda: [1, 2, 3]):
+            return {**system._processes(), "ips": system._ips()}
+
+    def test_container(self):
+        i = self.info(True, None, {"eth0": ("2", "62")})
+        self.assertEqual(i, {"processes": None, "threads": 1667, "ips": []})
+
+    def test_on_the_machine_or_sharing_its_network_and_processes(self):
+        for container in (False, True):
+            i = self.info(container, "kthreadd", {"eth0": ("2", "2")})
+            self.assertEqual((i["processes"], len(i["ips"])), (3, 1))
+
+    def test_address_the_dashboard_was_opened_with(self):
+        got = lambda ips, host: [x["address"] for x in system.with_address({"info": {"ips": ips}}, host)["info"]["ips"]]  # noqa: E731
+        self.assertEqual(got([], "192.168.1.20"), ["192.168.1.20"])
+        self.assertEqual(got([{"address": "10.0.0.5"}], "192.168.1.20"), ["10.0.0.5"])
+        for host in ("127.0.0.1", "pi.local", None):
+            self.assertEqual(got([], host), [])
+
+
 if __name__ == "__main__":
     unittest.main()

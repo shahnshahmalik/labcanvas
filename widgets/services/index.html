@@ -10,12 +10,16 @@
   .icon img { width: 30px; height: 30px; object-fit: contain; }
   .icon.letter { background: color-mix(in srgb, var(--accent) 20%, transparent); color: var(--accent); font-family: var(--font-display); font-weight: 600; font-size: 15px; }
   .txt { min-width: 0; }
-  .name { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .name { font-weight: 600; line-height: 1.2; overflow: hidden; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
   .desc { font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .dot { position: absolute; top: 7px; right: 7px; width: 7px; height: 7px; border-radius: 50%; background: var(--muted); opacity: .6; }
-  .dot.up { background: var(--success); opacity: 1; box-shadow: 0 0 6px var(--success); }
-  .dot.down { background: var(--danger); opacity: 1; }
-  .compact { --tile: 120px; } .compact .tile { padding: 6px 8px; } .compact .desc { display: none; }
+  /* Told apart by shape too: a ring while checking, a dot when up, a cross when down. */
+  .dot { position: absolute; top: 5px; right: 5px; width: 9px; height: 9px; border-radius: 50%; border: 2px solid var(--muted); }
+  .dot.up { border: 0; background: var(--success); }
+  .dot.down { border: 0; width: 12px; height: 12px; top: 2px; right: 2px; background: var(--danger); }
+  .dot.down::before, .dot.down::after { content: ""; position: absolute; left: 2.5px; top: 5.25px; width: 7px; height: 1.5px; background: var(--card); transform: rotate(45deg); }
+  .dot.down::after { transform: rotate(-45deg); }
+  .compact { --tile: 120px; } .compact .tile { gap: 8px; padding: 6px 8px; min-height: 44px; } .compact .desc { display: none; }
+  .compact .name { font-size: 13px; } .compact .icon, .compact .icon img { width: 24px; height: 24px; }
 </style>
 <div id="out" class="muted">Loading…</div>
 <script>
@@ -53,7 +57,7 @@
     let i = 0;
     out.innerHTML = groups.map((g) => `<div class="group">${g.name ? `<h4>${esc(g.name)}</h4>` : ""}<div class="tiles">${g.items.map((s) => {
       const st = status[s.url], idx = i++;
-      const dot = h.props.status ? `<span class="dot ${st ? (st.ok ? "up" : "down") : ""}" title="${st ? (st.ok ? `Up · ${st.status} · ${st.ms} ms` : `Down${st.error ? " · " + esc(st.error) : st.status ? " · " + st.status : ""}`) : "Checking…"}"></span>` : "";
+      const dot = h.props.status ? `<span role="img" aria-label="${st ? (st.ok ? "Up" : "Down") : "Checking"}" class="dot ${st ? (st.ok ? "up" : "down") : ""}" title="${st ? (st.ok ? `Up · ${st.status} · ${st.ms} ms` : `Down${st.error ? " · " + esc(st.error) : st.status ? " · " + st.status : ""}`) : "Checking…"}"></span>` : "";
       return `<div class="tile" data-i="${idx}" title="${esc(s.url)}">${dot}${iconHtml(s)}<div class="txt"><div class="name">${esc(s.name)}</div>${s.desc ? `<div class="desc muted">${esc(s.desc)}</div>` : ""}</div></div>`;
     }).join("")}</div></div>`).join("");
   }
