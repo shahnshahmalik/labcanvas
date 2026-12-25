@@ -40,6 +40,8 @@ CAPABILITIES = {
     # These two need the optional helper (app/helper.py).
     "containers": "see your containers (names, images, status, ports)",
     "logs": "read the logs of every container, which can include passwords and other private data",
+    # What scripts publish (app/scripts.py).
+    "data": "read the values your scripts publish",
 }
 PERM_KEYS = ("hosts", "secrets", "capabilities")
 EMPTY_PERMS = {"hosts": [], "secrets": [], "capabilities": []}
@@ -107,6 +109,8 @@ def migrate():
             CREATE TABLE IF NOT EXISTS tasks (
               id TEXT PRIMARY KEY, title TEXT NOT NULL, kind TEXT NOT NULL, spec TEXT NOT NULL,
               schedule TEXT NOT NULL, tz TEXT NOT NULL, approved TEXT);
+            CREATE TABLE IF NOT EXISTS published (
+              name TEXT PRIMARY KEY, task_id TEXT NOT NULL, value TEXT NOT NULL, time REAL NOT NULL);
             CREATE TABLE IF NOT EXISTS task_runs (
               id INTEGER PRIMARY KEY AUTOINCREMENT, task_id TEXT, title TEXT NOT NULL, started REAL NOT NULL,
               finished REAL, ok INTEGER, summary TEXT NOT NULL DEFAULT '', detail TEXT NOT NULL DEFAULT '{}');

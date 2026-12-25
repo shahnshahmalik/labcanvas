@@ -4,3 +4,7 @@ httpx
 anthropic
 psutil
 tzdata
+# for scripts that use hardware
+gpiod; sys_platform == "linux"
+smbus2
+pyserial

@@ -127,6 +127,10 @@ header h1 span { color: var(--accent); }
 .tasks code, .tasks .path { overflow-wrap: anywhere; }
 .tasks label.check { text-transform: none; letter-spacing: 0; font: inherit; color: var(--text); gap: 6px; }
 .tasks label.check.muted { color: var(--muted); }
+.tasks .output, .tasks textarea.code { font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; }
+.tasks .output { max-height: 220px; overflow: auto; padding: 8px 12px; background: var(--surface); border-radius: var(--radius-sm); }
+.tasks .output.code { max-height: 320px; }  /* wraps: nothing may hide to the right in a review */
+.tasks textarea.code { white-space: pre; text-transform: none; letter-spacing: 0; resize: vertical; }
 .targets, .preview-list { display: flex; flex-direction: column; gap: 8px; }
 .target { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; min-height: 32px; }
 .target input[type=number] { width: 76px; }

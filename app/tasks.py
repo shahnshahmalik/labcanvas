@@ -1,8 +1,9 @@
 """Scheduled tasks: LabCanvas's own crons.
 
-There are two kinds, and neither can run a command:
+There are three kinds, and none can run a command on the server:
   cleanup  asks the helper to delete old build cache, images and logs (rules: app/cleanup.py)
   request  calls a URL, e.g. a webhook or a health check
+  script   Python code that runs in the separate script runner (app/runner.py), on a schedule or always
 
 A task only runs after the owner turned it on, and that covers exactly the version they saw: any
 change to what it does or when turns it off again. The AI can write tasks, but not turn them on, and
@@ -13,18 +14,22 @@ import asyncio
 import hashlib
 import json
 import queue
+import re
 import threading
 import time
 import uuid
 from contextlib import closing
 from urllib.parse import urlsplit
 
-from . import cleanup, cron, helper_client, store
+from . import cleanup, cron, helper_client, scripts, store
 from .proxy import METHODS, SECRET_RE, ProxyError, proxy_request
 from .store import StoreError
 
-KINDS = ("cleanup", "request")
+KINDS = ("cleanup", "request", "script")
+ALWAYS = "always"  # the schedule of a script that keeps running
+MAX_SCRIPT = 64 * 1024
 MAX_TASKS = 50
+DEVICE = re.compile(r"^/dev/[a-zA-Z0-9/_.:-]{1,80}$")
 MAX_RUNS = 200
 MAX_LISTED = 500  # deleted things remembered for each run
 MAX_LATE = 5  # minutes a busy machine can lag behind without a run being skipped
@@ -72,6 +77,31 @@ def _request_spec(spec: dict) -> dict:
     return out
 
 
+def _script_spec(spec: dict) -> dict:
+    code = spec.get("code")
+    if not isinstance(code, str) or not code.strip():
+        raise StoreError("a script needs code")
+    if len(code) > MAX_SCRIPT:
+        raise StoreError("a script is limited to 64 KB")
+    try:
+        compile(code, "script", "exec")  # only checks the syntax
+    except SyntaxError as e:
+        raise StoreError(f"line {e.lineno}: {e.msg}")
+    except (ValueError, RecursionError, MemoryError):
+        raise StoreError("this isn't valid Python code")
+    lists = {}
+    for key in ("hosts", "secrets", "devices"):
+        values = spec.get(key) or []
+        if not isinstance(values, list) or len(values) > 20:
+            raise StoreError(f"{key} must be a list of at most 20")
+        lists[key] = sorted({str(v).strip() for v in values if str(v).strip()})
+    lists["hosts"] = store.validate_manifest({"permissions": {"hosts": lists["hosts"], "secrets": lists["secrets"]}}, "x")["permissions"]["hosts"]
+    for d in lists["devices"]:
+        if not DEVICE.match(d) or ".." in d:
+            raise StoreError(f"{d[:60]!r} is not a device; use e.g. /dev/gpiochip0 or /dev/i2c-1")
+    return {"code": code, **lists}
+
+
 def _host(url: str) -> str:
     parts = urlsplit(url)
     host = f"[{parts.hostname}]" if ":" in parts.hostname else parts.hostname
@@ -80,7 +110,9 @@ def _host(url: str) -> str:
 
 def permissions(kind: str, spec: dict) -> dict:
     """What a request may use: the host of its URL and the secrets it names. Shown before turning it on."""
-    if kind != "request":
+    if kind == "script":
+        return {k: spec[k] for k in ("hosts", "secrets", "devices")}
+    if kind == "cleanup":
         return {"hosts": [], "secrets": []}
     return {"hosts": [_host(spec["url"])], "secrets": sorted(set(SECRET_RE.findall(json.dumps(spec))))}
 
@@ -111,8 +143,12 @@ def listing(c) -> list[dict]:
     out = []
     for r in c.execute("SELECT * FROM tasks ORDER BY rowid").fetchall():
         t = _task(r)
-        t["when"] = cron.describe(t["schedule"])
-        t["next"] = cron.next_run(t["schedule"], t["tz"], time.time()) if t["on"] else None
+        always = t["schedule"] == ALWAYS
+        t["when"] = "Always running" if always else cron.describe(t["schedule"])
+        t["next"] = cron.next_run(t["schedule"], t["tz"], time.time()) if t["on"] and not always else None
+        if t["kind"] == "script":
+            t["publishes"] = scripts.names(t["id"])
+            t["status"] = scripts.status(t["id"]) if always else None
         t["permissions"] = permissions(t["kind"], t["spec"])
         out.append(t)
     return out
@@ -127,10 +163,13 @@ def save(c, tid: str | None, title, kind, spec, schedule, tz) -> dict:
         raise StoreError(f"kind must be one of {', '.join(KINDS)}")
     if not isinstance(spec, dict):
         raise StoreError("spec must be an object")
-    spec = _cleanup_spec(spec) if kind == "cleanup" else _request_spec(spec)
+    spec = {"cleanup": _cleanup_spec, "request": _request_spec, "script": _script_spec}[kind](spec)
     schedule = " ".join(str(schedule or "").lower().split())
     cron.zone(tz)
-    if cron.next_run(schedule, tz, time.time()) is None:
+    if schedule == ALWAYS:
+        if kind != "script":
+            raise StoreError("only a script can run always; this needs a schedule")
+    elif cron.next_run(schedule, tz, time.time()) is None:
         raise StoreError("this schedule never runs")
     values = (title, kind, json.dumps(spec), schedule, tz)
     if tid:
@@ -193,6 +232,8 @@ def _do(task: dict) -> tuple[bool, str, dict]:
         if not found["items"]:
             return True, "Nothing to clean up", {}
         return _clean(found["before"], [i["id"] for i in found["items"]])
+    if task["kind"] == "script":
+        return scripts.run_once(task)
     grants = permissions("request", task["spec"])
     with closing(store.db()) as c:
         values = {r["name"]: r["value"] for r in c.execute("SELECT name, value FROM secrets") if r["name"] in grants["secrets"]}
@@ -204,8 +245,8 @@ def _record(run_id: int, title: str, work):
     try:
         try:
             ok, summary, detail = work()
-        except (ProxyError, helper_client.HelperError) as e:
-            ok, summary, detail = False, e.detail[:300], {}
+        except (ProxyError, helper_client.HelperError, scripts.ScriptError) as e:
+            ok, summary, detail = False, (getattr(e, "detail", None) or str(e))[:300], {}
         except Exception as e:  # network trouble. The message could contain a URL with a secret in it
             ok, summary, detail = False, f"Failed: {type(e).__name__}", {}
         with closing(store.db()) as c:
@@ -244,10 +285,12 @@ def run_cleanup(before: dict, ids: list[str]) -> threading.Thread:
     return _start("Cleanup by hand", None, lambda: _clean(before, ids))
 
 
-def run_request(task: dict) -> threading.Thread:
+def run_now(task: dict) -> threading.Thread:
     """Run now. Cleanups go through a preview instead."""
-    if task["kind"] != "request":
+    if task["kind"] == "cleanup":
         raise StoreError("a cleanup needs a preview first")
+    if task["schedule"] == ALWAYS:
+        raise StoreError("this script is always running")
     if not task["on"]:
         raise StoreError("turn the task on first")
     _claim()
@@ -263,7 +306,7 @@ def queue_due(minute: int):
         tasks = [_task(r) for r in c.execute("SELECT * FROM tasks WHERE approved IS NOT NULL ORDER BY rowid").fetchall()]
     for t in tasks:
         try:
-            if t["on"] and t["id"] not in _waiting and cron.due(t["schedule"], t["tz"], minute * 60):
+            if t["on"] and t["schedule"] != ALWAYS and t["id"] not in _waiting and cron.due(t["schedule"], t["tz"], minute * 60):
                 _waiting.add(t["id"])
                 _queue.put(t["id"])
         except StoreError as e:  # e.g. a time zone this system no longer knows
@@ -300,6 +343,18 @@ def _tick(done: list[int]):
     # Catch up on a short delay, but not on hours of sleep or a clock that was just set.
     for minute in range(last + 1 if 0 < now - last <= MAX_LATE else now, now + 1):
         queue_due(minute)
+    scripts.flush()
+
+
+def sync():
+    """After tasks changed or the runner connected: run the scripts that should always run."""
+    with closing(store.db()) as c:
+        tasks = [_task(r) for r in c.execute("SELECT * FROM tasks ORDER BY rowid").fetchall()]
+    scripts.reconcile([t for t in tasks if t["on"] and t["schedule"] == ALWAYS],
+                      {t["version"] for t in tasks if t["on"]}, {t["id"] for t in tasks})
+
+
+scripts.on_connect = sync
 
 
 def start_clock():
@@ -307,6 +362,8 @@ def start_clock():
         c.execute("UPDATE task_runs SET finished=?, ok=0, summary='LabCanvas was stopped during this run' WHERE ok IS NULL",
                   (time.time(),))
         c.commit()
+    scripts.listen()
+    sync()
     done = [int(time.time() // 60)]
     for step in (lambda: _tick(done), run_next):
         threading.Thread(target=_forever, args=(step,), daemon=True).start()

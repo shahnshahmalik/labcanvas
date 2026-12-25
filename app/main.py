@@ -10,12 +10,12 @@ import zipfile
 from contextlib import asynccontextmanager, closing, nullcontext
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import __version__, ai, ai_edit, auth, helper_client, history, plugins, store, system, tasks
+from . import __version__, ai, ai_edit, auth, helper_client, history, plugins, scripts, store, system, tasks
 from .proxy import ProxyError, proxy_request
 from .store import StoreError, db
 
@@ -34,6 +34,7 @@ mimetypes.add_type("application/manifest+json", ".webmanifest")
 async def lifespan(_):
     tasks.start_clock()
     yield
+    scripts.flush()
 
 
 app = FastAPI(title="LabCanvas", version=__version__, lifespan=lifespan)
@@ -201,7 +202,8 @@ class CleanupRunIn(BaseModel):
 @app.get("/api/tasks")
 async def list_tasks():
     with closing(db()) as c:
-        return {"tasks": tasks.listing(c), "runs": tasks.runs(c), "cleanup": await helper_client.cleanup_status()}
+        return {"tasks": tasks.listing(c), "runs": tasks.runs(c), "cleanup": await helper_client.cleanup_status(),
+                "runner": scripts.runner()}
 
 
 @app.post("/api/tasks", status_code=201)
@@ -229,7 +231,7 @@ def switch_task(tid: str, body: SwitchIn):
 def run_task(tid: str):
     with closing(db()) as c:
         task = tasks.get(c, tid)
-    tasks.run_request(task)
+    tasks.run_now(task)
 
 
 @app.delete("/api/tasks/{tid}", status_code=204)
@@ -575,6 +577,14 @@ async def widget_logs(wid: str, container: str, tail: int = 100, since: int = 0)
     with closing(db()) as c:
         require_capability(c, wid, "logs")
     return await helper_client.logs(container, tail, since)
+
+
+@app.get("/api/widgets/{wid}/data")
+def widget_data(wid: str, name: list[str] = Query(max_length=50)):
+    """Values published by scripts: {name: {value, time} or null}."""
+    with closing(db()) as c:
+        require_capability(c, wid, "data")
+    return scripts.published(name)
 
 
 # ---------- widget editor ----------

@@ -112,6 +112,12 @@
     containers: () => call("containers", {}),
     /** A container's log (needs "logs"): {container, lines: [{time, stream, text}], truncated}. */
     logs: (container, opts = {}) => call("logs", { container: String(container), tail: opts.tail, since: opts.since }),
+    /** What a script published (needs "data"): {value, time} or null. With a list of names: {name: {value, time} or null}. */
+    data: async (names) => {
+      const list = [].concat(names).map(String);
+      const r = await call("data", { names: list });
+      return Array.isArray(names) ? r : r[list[0]];
+    },
     /** Run fn now and every `ms`, but not while the page is hidden. Returns a function that stops it. */
     every: (ms, fn) => {
       let busy = false;

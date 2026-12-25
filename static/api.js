@@ -49,6 +49,9 @@ export async function streamPost(path, body, onEvent, signal) {
   }
 }
 
+/** Query string for a widget's hosted.data() call. */
+export const dataQuery = (p) => new URLSearchParams([].concat(p.names || []).slice(0, 50).map((n) => ["name", String(n)]));
+
 /** Query string for a widget's hosted.logs() call. */
 export const logQuery = (p) => new URLSearchParams({
   container: String(p.container || ""), tail: Math.trunc(Number(p.tail)) || 100, since: Math.trunc(Number(p.since)) || 0,

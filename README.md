@@ -25,6 +25,8 @@ running safely in a sandbox. Made for the homelab: light enough for a Raspberry 
 - **Undo everything.** Go back to before any change, whether you or the assistant made it.
 - **Schedules and cleanup.** Clear out old Docker build cache, unused images and logs, or call a URL on
   a schedule. You see what a cleanup would delete before anything happens.
+- **Back-end scripts and hardware.** Let the assistant write a small Python service that reads a sensor or
+  watches something day and night, and a widget that shows it. Scripts run sealed off from your server.
 - **Sandboxed by design.** Every widget runs in an isolated iframe with no network access of its
   own. It can only reach the hosts, secrets and server features *you* approve, through a proxy.
 - **Protected by a password**, with limits that stop guessing without locking you out.
@@ -139,10 +141,11 @@ allow it for each widget.
 ![The preview of a cleanup: build cache, unused images and old logs, each with its size](docs/screenshots/cleanup.png)
 
 Under *Tasks* you can set up things that run on their own, or ask the assistant: *"clean up old Docker
-build cache every Sunday night"*. There are two kinds of task:
+build cache every Sunday night"*. There are three kinds of task:
 
 - **Clean up this server:** old Docker build cache, unused Docker images and old logs.
 - **Call a URL:** a webhook, a health check, your home automation. It can use your secrets.
+- **Run a script:** see [Scripts](#scripts).
 
 A new or changed task does nothing until you have reviewed it and turned it on, and the assistant can't
 do that for you. *Clean up now* cleans up once: you see the full list first and choose what goes.
@@ -157,7 +160,46 @@ uncomment the lines marked *Cleanup*, then run `docker compose --profile helper 
 | **Logs** | rotated files (`syslog.2.gz`) and archived journals older than that | logs being written to |
 
 It never touches volumes or containers, and nothing newer than a day. Deleted things can't be brought back
-with *History*. Tasks can't run commands, and LabCanvas doesn't see or change the crons of your server.
+with *History*. Tasks can't run commands on your server, and LabCanvas doesn't see or change its crons.
+
+## Scripts
+
+![Reviewing a script: its code, the hosts it can contact and the hardware it can use](docs/screenshots/script.png)
+
+A widget only works while its page is open, and can't reach hardware. A script can: *"read the temperature
+sensor on I2C every minute and show a widget with the last 24 hours"*. It is a bit of Python that runs on a
+schedule or all the time and publishes values, which widgets show:
+
+```python
+import canvas, time
+
+while True:
+    with open("/sys/class/thermal/thermal_zone0/temp") as f:
+        canvas.publish("cpu-temperature", int(f.read()) / 1000)
+    time.sleep(10)
+```
+
+In a widget with the `data` permission, `await hosted.data("cpu-temperature")` returns `{value, time}`.
+
+Scripts need the optional script runner. With the [`compose.yaml`](compose.yaml) from this repo:
+
+```bash
+docker compose --profile scripts up -d     # add --profile helper if you use the helper too
+```
+
+You see the code of a script, the hosts and secrets it can use and the hardware it can control before you turn
+it on. Any change turns it off again. The runner is a separate container without a network, and every script
+gets a user of its own in it:
+
+| A script can | A script can't |
+|---|---|
+| contact the hosts you allowed, through LabCanvas | reach any other host, on the internet or at home |
+| use the hardware you allowed | use other hardware, or disks |
+| publish values and read them back | write files, or see your data, secrets or containers |
+| use about 90 MB of memory, at low priority | start other programs or threads |
+
+**Hardware:** list the devices under `devices:` of the `scripts` service in `compose.yaml`, e.g. `/dev/gpiochip0`
+for GPIO or `/dev/i2c-1` for I2C. The libraries `gpiod` (version 2), `smbus2` and `pyserial` are included.
 
 ## Built-in widgets
 
