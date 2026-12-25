@@ -7,6 +7,7 @@ disks are the ones shared with the container under /drives (see README / LABCANV
 
 import asyncio
 import glob
+import ipaddress
 import os
 import platform
 import socket
@@ -116,13 +117,38 @@ def _disks():
     return {"disks": out[:16], "disks_partial": not wanted and _in_container(), "io": io}
 
 
+def _is_container_link(name: str) -> bool:
+    """One end of a cable pair that Docker made: its address only exists between containers."""
+    here, peer = _read(f"/sys/class/net/{name}/ifindex"), _read(f"/sys/class/net/{name}/iflink")
+    return _in_container() and bool(peer) and here != peer
+
+
 def _ips():
     ips = []
     for name, addrs in psutil.net_if_addrs().items():
+        if _is_container_link(name):
+            continue
         for a in addrs:
             if a.family == socket.AF_INET and not a.address.startswith("127."):
                 ips.append({"interface": name, "address": a.address})
     return ips[:8]
+
+
+def with_address(data: dict, host: str | None) -> dict:
+    """In a container the machine's own address is invisible, so use the one the dashboard was opened with."""
+    try:
+        if data["info"]["ips"] or ipaddress.ip_address(host or "").is_loopback:
+            return data
+    except ValueError:  # a name, not an address
+        return data
+    return {**data, "info": {**data["info"], "ips": [{"interface": "", "address": host}]}}
+
+
+def _processes() -> dict:
+    """A container only sees its own processes, so there is no count then. The thread count is always the machine's."""
+    own = _in_container() and _read("/proc/2/comm") != "kthreadd"
+    load = (_read("/proc/loadavg") or "").split()
+    return {"processes": None if own else len(psutil.pids()), "threads": int(load[3].split("/")[1]) if len(load) > 3 else None}
 
 
 def snapshot() -> dict:
@@ -154,7 +180,7 @@ def _sample(now: float) -> dict:
         "temps": _temps(),
         "info": {"hostname": socket.gethostname(), "os": _os_name(), "kernel": platform.release(),
                  "arch": platform.machine(), "model": _read("/proc/device-tree/model") or _read("/sys/devices/virtual/dmi/id/product_name"),
-                 "boot_time": boot, "uptime": int(now - boot), "processes": len(psutil.pids()), "ips": _ips()},
+                 "boot_time": boot, "uptime": int(now - boot), **_processes(), "ips": _ips()},
     }
     _cache.update(t=now, data=data)
     return data

@@ -21,6 +21,11 @@
   which pauses while the page is hidden.
 - Widgets, scripts and tasks can send a `Cookie` header to the hosts you allowed, for apps that sign in with one.
 - Fixed: headers, which can contain secrets, were sent along when a site redirected to another port of the same host.
+- **Clearer Cadmium theme.** Orange no longer looks like the red for errors, small text is darker, and white cards stand
+  out from the page. Services now shows a cross when something is down, not only another colour, and no longer cuts names off.
+- **Right numbers in Docker.** System info showed the container's own process count and address. It now shows the
+  machine's threads, and the address you open LabCanvas with.
+- Widgets no longer get a scrollbar for a few empty pixels, and scrollbars follow the theme.
 - **All your drives in Docker.** Share a folder of each drive under `/drives/<name>` and the Disks widget shows it by
   that name. If only LabCanvas's own drive is visible, the widget now says so. `LABCANVAS_DISK_PATHS` still works.
 - Removing a widget now keeps its stored data until the history no longer needs it (*Clear history*
