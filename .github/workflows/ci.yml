@@ -131,6 +131,12 @@ jobs:
           docker logs labcanvas-scripts
           time docker stop labcanvas-scripts
 
+      - name: Upgrade from the public 0.4.0 image, and back
+        run: |
+          docker stop labcanvas-helper labcanvas-scripts lc-app >/dev/null; docker rm labcanvas-helper labcanvas-scripts >/dev/null
+          git checkout -q compose.yaml
+          tests/check_upgrade.sh labcanvas:ci
+
       - name: Server logs
         if: always()
         run: docker logs labcanvas; docker logs lc-app || true
