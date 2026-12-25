@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- **Crypto prices, redesigned.** The week's chart is wider and has its own colour and a line for where the week began, separate
+  from the 24-hour change. Unknown coins are named instead of left out, a failed refresh shows one short note instead of a
+  growing list, and the widget waits when CoinGecko is busy and pauses while the page is hidden.
+
 ## 1.0.0
 
 **Everything except the core can now be changed from the dashboard**: by you, by the assistant, or with a plugin.
