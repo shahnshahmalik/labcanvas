@@ -1,35 +1,47 @@
 # Changelog
 
-## Unreleased
+## 1.0.0
 
-- **History and undo** for widgets, layout and themes. One assistant request is one step, and a removed
+**Everything except the core can now be changed from the dashboard**: by you, by the assistant, or with a plugin.
+
+What changes when you upgrade:
+
+- **Your dashboard, password and settings stay as they are.** Nothing new runs until you turn it on.
+- **Containers, cleanup and scripts need two optional extra containers.** Get the current `compose.yaml` and
+  start the parts you want: `docker compose --profile helper --profile scripts up -d`. Without them, LabCanvas works as before.
+- *Install from GitHub* moved from *Add widget* to the new **Plugins** button.
+- Removing a widget keeps its stored data until the history no longer needs it. *Clear history* deletes it right away.
+
+New:
+
+- **History and undo** for widgets, layout, themes and tasks. One assistant request is one step, and a removed
   widget comes back with its data.
 - **Containers and logs.** Two new widgets, **Containers** and **Container logs**, and two permissions
-  so the assistant can build its own. They need the new optional helper: get the current `compose.yaml`
-  and run `docker compose --profile helper up -d`. LabCanvas itself still has no access to Docker.
+  so the assistant can build its own. LabCanvas itself still has no access to Docker: the helper does.
 - **Scheduled tasks and cleanup.** Clean up old Docker build cache, unused images and logs, or call a URL,
   once or on a schedule. A cleanup shows what it would delete first, and tasks run only after you turn them
-  on. The assistant can write tasks too. Cleanup is off until you allow it in the helper's part of
-  `compose.yaml`.
+  on. Cleanup is off until you allow it in the helper's part of `compose.yaml`.
 - **Scripts: back-end services and hardware.** Small Python programs that run on a schedule or all the time,
   sealed off from your server. They can read sensors, contact the hosts you allow and publish values for widgets.
-  They need the new optional script runner (`docker compose --profile scripts up -d`).
-- **Plugins for everything.** The new *Plugins* dialog installs themes, scripts and other tasks from GitHub, not
-  only widgets. It warns you before anything is installed or updated and shows what each plugin can do. Scripts and tasks
-  stay off until you review them. What you made can be downloaded as a plugin too.
-- New for widget authors: `hosted.data()`, `hosted.containers()`, `hosted.logs()`, and `hosted.every()`,
-  which pauses while the page is hidden.
-- Widgets, scripts and tasks can send a `Cookie` header to the hosts you allowed, for apps that sign in with one.
-- Fixed: headers, which can contain secrets, were sent along when a site redirected to another port of the same host.
+- **Plugins for everything.** Install themes, scripts and other tasks from GitHub, not only widgets. LabCanvas warns
+  you before anything is installed or updated, and scripts and tasks stay off until you review them. What you made can be
+  downloaded as a plugin too.
+- **All your drives in Docker.** Share a folder of each drive under `/drives/<name>` and the Disks widget shows it by
+  that name. If only LabCanvas's own drive is visible, the widget now says so. `LABCANVAS_DISK_PATHS` still works.
 - **Clearer Cadmium theme.** Orange no longer looks like the red for errors, small text is darker, and white cards stand
   out from the page. Services now shows a cross when something is down, not only another colour, and no longer cuts names off.
 - **Right numbers in Docker.** System info showed the container's own process count and address. It now shows the
   machine's threads, and the address you open LabCanvas with.
 - Widgets no longer get a scrollbar for a few empty pixels, and scrollbars follow the theme.
-- **All your drives in Docker.** Share a folder of each drive under `/drives/<name>` and the Disks widget shows it by
-  that name. If only LabCanvas's own drive is visible, the widget now says so. `LABCANVAS_DISK_PATHS` still works.
-- Removing a widget now keeps its stored data until the history no longer needs it (*Clear history*
-  deletes it right away).
+- The assistant can write tasks and scripts. It can't turn them on, run them or install plugins.
+- For widget authors: `hosted.data()`, `hosted.containers()`, `hosted.logs()`, and `hosted.every()`,
+  which pauses while the page is hidden.
+- Widgets, scripts and tasks can send a `Cookie` header to the hosts you allowed, for apps that sign in with one.
+
+Security fix:
+
+- Headers, which can contain secrets, were sent along when an allowed site redirected to another allowed port of the
+  same host, or from https to http. They are now dropped. All earlier versions are affected.
 
 ## 0.4.0
 

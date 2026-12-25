@@ -15,7 +15,9 @@ hosts or secrets it wasn't granted, or obtain the AI provider key.
 
 ## Deployment notes
 
-- **Update to 0.4.0 or later.** Earlier versions have no login: anyone who can reach them can change
+- **Update to 1.0.0 or later.** Up to 0.4.0, headers with secrets could follow a redirect to another allowed port of
+  the same host, or from https to http.
+- **Never run a version before 0.4.0.** Those have no login: anyone who can reach them can change
   the dashboard, read widget data and spend the configured AI key.
 - The first visitor of a new install, or of one just upgraded to 0.4.0, chooses the password. Open it
   right away or set `LABCANVAS_PASSWORD`.

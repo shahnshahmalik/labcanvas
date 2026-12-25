@@ -58,7 +58,12 @@ curl -O https://raw.githubusercontent.com/shahnshahmalik/labcanvas/main/compose.
 docker compose up -d
 ```
 
-See [`compose.yaml`](compose.yaml) for the optional host-disk mounts.
+See [`compose.yaml`](compose.yaml) for the optional host-disk mounts. Two optional parts are off by default:
+[containers, logs and cleanup](#containers-and-logs), and [scripts](#scripts). To start both:
+
+```bash
+docker compose --profile helper --profile scripts up -d
+```
 </details>
 
 <details>
@@ -226,7 +231,7 @@ None of them need an API key. Every widget has its own settings (⚙ on the card
 
 ## Themes
 
-![Paper, Ember and Midnight themes](docs/screenshots/themes.png)
+![Cadmium, Paper and Ember themes](docs/screenshots/themes.png)
 
 Switch themes from the menu in the header, or ask the assistant. Each theme is a JSON file of
 design tokens in [`themes/`](themes/): colors, fonts, corner radius, card shapes, backdrop. To make
