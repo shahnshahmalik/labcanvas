@@ -271,7 +271,7 @@ async def _openai_turn(cfg, key, rows, system=None, tool_defs=None):
 
 # ---------- loop ----------
 
-async def chat(user_text: str, frame_errors: dict | None):
+async def chat(user_text: str, frame_errors: dict | None, timezone: str | None = None):
     """Async generator of UI events: text, tool_start, tool, changed, error, done."""
     if _lock.locked():
         yield {"type": "error", "message": "The assistant is already working on a request."}
@@ -287,7 +287,7 @@ async def chat(user_text: str, frame_errors: dict | None):
             if len(history) > MAX_HISTORY_ROWS:
                 yield {"type": "error", "message": "This conversation is very long. Start a new chat."}
                 return
-            state = json.dumps(snapshot(c, frame_errors), separators=(",", ":"))
+            state = json.dumps(snapshot(c, frame_errors, timezone), separators=(",", ":"))
             append(c, {"role": "user", "display": user_text,
                        "text": f"<dashboard_state>\n{state}\n</dashboard_state>\n\n{user_text}"})
 
@@ -324,7 +324,7 @@ async def chat(user_text: str, frame_errors: dict | None):
                 try:
                     if isinstance(call["args"], dict) and "__invalid_json__" in call["args"]:
                         raise StoreError("tool arguments were not valid JSON: " + call["args"]["__invalid_json__"][:200])
-                    content, did_change, summary = await asyncio.to_thread(run_tool, call["name"], call["args"], frame_errors, change)
+                    content, did_change, summary = await asyncio.to_thread(run_tool, call["name"], call["args"], frame_errors, change, timezone)
                     changed |= did_change
                     res = {"id": call["id"], "name": call["name"], "content": content, "summary": summary}
                 except StoreError as e:

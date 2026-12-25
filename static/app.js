@@ -5,6 +5,7 @@ import { api, logQuery } from "/api.js";
 import { Chat } from "/chat.js";
 import { Editor } from "/editor.js";
 import { Account, Gate } from "/login.js";
+import { Tasks, waiting } from "/tasks.js";
 
 const html = htm.bind(h);
 const COLS = 12, GAP = 12, ROW = 80, MAX_H = 20;
@@ -78,7 +79,8 @@ function App({ auth }) {
   const setWidgets = (list) => { latest.current = list; setWidgetsState(list); };
   const [defs, setDefs] = useState({});
   const [secretNames, setSecretNames] = useState([]);
-  const [modal, setModal] = useState(null); // "picker" | "secrets" | "history" | "account" | null
+  const [modal, setModal] = useState(null); // "picker" | "secrets" | "history" | "tasks" | "account" | null
+  const [tasksOff, setTasksOff] = useState(0); // tasks waiting to be reviewed and turned on
   const [editing, setEditing] = useState(null); // widget id with settings open
   const [frameErrors, setFrameErrors] = useState({}); // wid -> message
   const [drag, setDrag] = useState(null);
@@ -120,6 +122,7 @@ function App({ auth }) {
     setDefs(Object.fromEntries(ds.map((d) => [d.id, d])));
     applyLayout(ws, settle(ws), true);
     setTheme(th);
+    api("/tasks").then((d) => setTasksOff(waiting(d))).catch(() => {});
   };
   useEffect(() => {
     refresh();
@@ -313,6 +316,7 @@ function App({ auth }) {
           ${themes.map((t) => html`<option value=${t.id}>${t.name}${t.source !== "builtin" ? " (custom)" : ""}</option>`)}
         </select>
         <button class="ghost" title="See and undo changes" onClick=${() => setModal("history")}>History</button>
+        <button class="ghost" title=${tasksOff ? `${tasksOff} turned off` : "Schedules and cleanup"} onClick=${() => setModal("tasks")}>Tasks${tasksOff > 0 && html` <span class="count">${tasksOff}</span>`}</button>
         <button class="ghost" onClick=${() => setModal("secrets")}>Secrets</button>
         ${auth.enabled && html`<button class="ghost" onClick=${() => setModal("account")}>Account</button>`}
         <button class="ghost" onClick=${() => setModal("picker")}>+ Add widget</button>
@@ -382,6 +386,7 @@ function App({ auth }) {
     ${modal === "secrets" && html`<${Secrets} names=${secretNames} defs=${Object.values(defs)}
         onChange=${setSecretNames} onClose=${() => setModal(null)} />`}
     ${modal === "history" && html`<${History} beforeUndo=${() => saves.current} onUndone=${refresh} onClose=${() => setModal(null)} />`}
+    ${modal === "tasks" && html`<${Modal} title="Tasks" onClose=${() => setModal(null)}><${Tasks} onCount=${setTasksOff} /><//>`}
     ${modal === "account" && html`<${Modal} title="Account" onClose=${() => setModal(null)}>
         <${Account} managed=${auth.managed} /><//>`}`;
 }
@@ -412,7 +417,7 @@ function History({ beforeUndo, onUndone, onClose }) {
       run(() => api("/history", "DELETE"));
   };
   return html`<${Modal} title="History" onClose=${onClose}>
-    <p class="muted small">Changes to widgets, layout and themes, newest first. Secrets and what you typed into widgets are not part of it.</p>
+    <p class="muted small">Changes to widgets, layout, themes and tasks, newest first. Secrets and what you typed into widgets are not part of it, and what a cleanup deleted can't be brought back.</p>
     ${err && html`<div class="error small">${err}</div>`}
     ${list?.length === 0 && html`<p class="muted">No changes yet.</p>`}
     <ul class="history-list">

@@ -7,7 +7,7 @@ import mimetypes
 import secrets as pysecrets
 import time
 import zipfile
-from contextlib import closing, nullcontext
+from contextlib import asynccontextmanager, closing, nullcontext
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request
@@ -15,7 +15,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, Response, StreamingRes
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import __version__, ai, ai_edit, auth, helper_client, history, plugins, store, system
+from . import __version__, ai, ai_edit, auth, helper_client, history, plugins, store, system, tasks
 from .proxy import ProxyError, proxy_request
 from .store import StoreError, db
 
@@ -28,7 +28,15 @@ STORAGE_MAX_KEYS = 100
 
 mimetypes.add_type("application/manifest+json", ".webmanifest")
 
-app = FastAPI(title="LabCanvas", version=__version__)
+
+
+@asynccontextmanager
+async def lifespan(_):
+    tasks.start_clock()
+    yield
+
+
+app = FastAPI(title="LabCanvas", version=__version__, lifespan=lifespan)
 
 
 @app.middleware("http")
@@ -163,6 +171,84 @@ def undo(entry_id: int):
 def clear_history():
     with closing(db()) as c:
         history.clear(c)
+
+
+# ---------- scheduled tasks and cleanup ----------
+# Turning a task on and running a cleanup are up to the user. Neither is exposed to the AI.
+
+class TaskIn(BaseModel):
+    title: str = Field(max_length=200)
+    kind: str
+    spec: dict
+    schedule: str = Field(max_length=200)
+    tz: str = Field(max_length=60)
+
+
+class SwitchIn(BaseModel):
+    on: bool
+    version: str | None = None  # the version the user has seen
+
+
+class CleanupPreviewIn(BaseModel):
+    days: dict
+
+
+class CleanupRunIn(BaseModel):
+    before: dict
+    ids: list[str] = Field(min_length=1, max_length=20000)
+
+
+@app.get("/api/tasks")
+async def list_tasks():
+    with closing(db()) as c:
+        return {"tasks": tasks.listing(c), "runs": tasks.runs(c), "cleanup": await helper_client.cleanup_status()}
+
+
+@app.post("/api/tasks", status_code=201)
+def create_task(t: TaskIn):
+    with closing(db()) as c:
+        with history.track(c, f"Added the task {t.title}"):
+            return tasks.save(c, None, t.title, t.kind, t.spec, t.schedule, t.tz)
+
+
+@app.put("/api/tasks/{tid}")
+def update_task(tid: str, t: TaskIn):
+    with closing(db()) as c:
+        with history.track(c, f"Changed the task {t.title}"):
+            return tasks.save(c, tid, t.title, t.kind, t.spec, t.schedule, t.tz)
+
+
+@app.post("/api/tasks/{tid}/switch", status_code=204)
+def switch_task(tid: str, body: SwitchIn):
+    with closing(db()) as c:
+        with history.track(c, f"Turned {'on' if body.on else 'off'} the task {tasks.get(c, tid)['title']}"):
+            tasks.switch(c, tid, body.on, body.version)
+
+
+@app.post("/api/tasks/{tid}/run", status_code=202)
+def run_task(tid: str):
+    with closing(db()) as c:
+        task = tasks.get(c, tid)
+    tasks.run_request(task)
+
+
+@app.delete("/api/tasks/{tid}", status_code=204)
+def delete_task(tid: str):
+    with closing(db()) as c:
+        with history.track(c, f"Deleted the task {tasks.get(c, tid)['title']}"):
+            tasks.delete(c, tid)
+
+
+@app.post("/api/cleanup/preview")
+async def cleanup_preview(body: CleanupPreviewIn):
+    """What would be deleted. Deletes nothing."""
+    return await helper_client.cleanup_preview(body.days)
+
+
+@app.post("/api/cleanup/run", status_code=202)
+def cleanup_run(body: CleanupRunIn):
+    """Delete these items of a preview. The helper checks each one again."""
+    tasks.run_cleanup(body.before, body.ids)
 
 
 # ---------- widget types ----------
@@ -627,6 +713,7 @@ def clear_chat():
 class ChatIn(BaseModel):
     message: str = Field(min_length=1, max_length=8000)
     frame_errors: dict[str, str] = {}
+    timezone: str | None = Field(None, max_length=60)  # of the browser, for schedules
 
 
 @app.post("/api/chat")
@@ -634,7 +721,7 @@ async def post_chat(body: ChatIn):
     errors = {k[:20]: v[:300] for k, v in list(body.frame_errors.items())[:20]}
 
     async def events():
-        async for ev in ai.chat(body.message, errors):
+        async for ev in ai.chat(body.message, errors, body.timezone):
             yield f"data: {json.dumps(ev)}\n\n"
 
     return StreamingResponse(events(), media_type="text/event-stream",

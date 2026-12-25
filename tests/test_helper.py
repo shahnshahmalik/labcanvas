@@ -103,11 +103,17 @@ class HelperTest(AppTest):
         self.assertEqual(r.status_code, 503)
         self.assertIn("helper", r.json()["detail"])
 
-    def test_the_helper_only_reads(self):
+    def test_the_helper_only_reads_unless_cleanup_is_on(self):
         self.start()
         with httpx.Client(transport=httpx.HTTPTransport(uds=helper.LISTEN), base_url="http://helper") as c:
-            for method in ("POST", "PUT", "DELETE", "PATCH"):
+            for method in ("PUT", "DELETE", "PATCH"):
                 self.assertEqual(c.request(method, "/containers").status_code, 501, method)
+            for path in ("/containers", "/containers/web/stop", "/build/prune", "/images/prune", "/volumes/prune"):
+                self.assertEqual(c.post(path, json={}).status_code, 404, path)
+            self.assertEqual(c.get("/cleanup").json(), {"cleanup": False, "logs": False})
+            days = {"images": 1, "build-cache": 1, "logs": 1}
+            self.assertEqual(c.post("/cleanup/preview", json={"days": days}).status_code, 403)
+            self.assertEqual(c.post("/cleanup/run", json={"before": {"images": 1}, "ids": ["image x"]}).status_code, 403)
             for path in ("/", "/images/json", "/containers/web/start", "/containers/web/json"):
                 self.assertEqual(c.get(path).status_code, 404, path)
         self.assertEqual(FakeDocker.seen, [])

@@ -34,6 +34,7 @@ class AppTest(unittest.TestCase):
         auth._recent.clear()
         with closing(store.db()) as c:
             c.executescript("DELETE FROM widgets; DELETE FROM widget_storage; DELETE FROM history; "
+                            "DELETE FROM tasks; DELETE FROM task_runs; "
                             "DELETE FROM widget_defs WHERE source != 'builtin'; DELETE FROM themes WHERE source != 'builtin'; "
                             "DELETE FROM settings WHERE key='theme';")
         self.http = client()

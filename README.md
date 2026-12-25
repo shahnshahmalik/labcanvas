@@ -23,6 +23,8 @@ running safely in a sandbox. Made for the homelab: light enough for a Raspberry 
 - **16 built-in widgets**, from live CPU, memory, disk and temperature stats to your containers and
   their logs, crypto charts and a homepage-style services launcher with up/down status.
 - **Undo everything.** Go back to before any change, whether you or the assistant made it.
+- **Schedules and cleanup.** Clear out old Docker build cache, unused images and logs, or call a URL on
+  a schedule. You see what a cleanup would delete before anything happens.
 - **Sandboxed by design.** Every widget runs in an isolated iframe with no network access of its
   own. It can only reach the hosts, secrets and server features *you* approve, through a proxy.
 - **Protected by a password**, with limits that stop guessing without locking you out.
@@ -105,7 +107,7 @@ assistant edits the code, you press **Preview** to try your draft in the real sa
 
 ![The history dialog, with an assistant request that can be undone in one click](docs/screenshots/history.png)
 
-*History* lists every change to widgets, layout and themes. **Undo** takes back the last one, and
+*History* lists every change to widgets, layout, themes and tasks. **Undo** takes back the last one, and
 **Undo to here** goes back several steps. One request to the assistant is one entry, however many
 things it changed. Undoing is itself a change, so you can take that back too. A removed widget
 comes back with its settings and what you stored in it.
@@ -126,10 +128,36 @@ docker compose --profile helper up -d
 
 Whoever controls Docker controls the whole machine, so LabCanvas itself never gets access to it. The
 helper is a separate, tiny container that can only **list containers and read their logs**. It can't
-start, stop or change anything, and it has no network. It uses no CPU unless a widget asks.
+start, stop or change a container, and it has no network. It uses no CPU unless asked. If you allow it,
+it can also [clean up](#scheduled-tasks-and-cleanup).
 
 Logs can contain passwords and other private data. Reading them is a separate permission, and you
 allow it for each widget.
+
+## Scheduled tasks and cleanup
+
+![The preview of a cleanup: build cache, unused images and old logs, each with its size](docs/screenshots/cleanup.png)
+
+Under *Tasks* you can set up things that run on their own, or ask the assistant: *"clean up old Docker
+build cache every Sunday night"*. There are two kinds of task:
+
+- **Clean up this server:** old Docker build cache, unused Docker images and old logs.
+- **Call a URL:** a webhook, a health check, your home automation. It can use your secrets.
+
+A new or changed task does nothing until you have reviewed it and turned it on, and the assistant can't
+do that for you. *Clean up now* cleans up once: you see the full list first and choose what goes.
+
+Cleanup needs the [helper](#containers-and-logs), and is off until you allow it. In `compose.yaml`,
+uncomment the lines marked *Cleanup*, then run `docker compose --profile helper up -d`.
+
+| | Can be deleted | Always kept |
+|---|---|---|
+| **Build cache** | not used for the number of days you choose | cache in use |
+| **Images** | older than that, and no container uses them, running or stopped | tags that look like a saved version (`rollback`, `pre`, `backup`, `old`, …) and images that may have been built on this machine |
+| **Logs** | rotated files (`syslog.2.gz`) and archived journals older than that | logs being written to |
+
+It never touches volumes or containers, and nothing newer than a day. Deleted things can't be brought back
+with *History*. Tasks can't run commands, and LabCanvas doesn't see or change the crons of your server.
 
 ## Built-in widgets
 

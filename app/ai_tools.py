@@ -2,13 +2,15 @@
 does not, and every argument is untrusted model output.
 
 The AI can create/arrange widgets and themes but can never grant permissions: widgets it adds
-start with no host or secret access until the user clicks Allow in the dashboard.
+start with no host or secret access until the user clicks Allow in the dashboard. Tasks it writes
+start turned off, and it has no tool to turn one on or to run a cleanup.
 """
 
+import asyncio
 import json
 from contextlib import closing
 
-from . import helper_client, history, store
+from . import helper_client, history, store, tasks
 from .store import StoreError
 
 RECT_PROPS = {
@@ -125,6 +127,40 @@ TOOLS = [
             "required": ["id", "name", "vars"],
         },
     },
+    {
+        "name": "save_task",
+        "description": "Create or change a scheduled task (cron). Omit id to create one. Kind 'cleanup' deletes old "
+                       "Docker build cache, unused images and rotated logs on the server: spec {days: {'build-cache': 7, "
+                       "'images': 30, 'logs': 30}} with any of these three targets and the minimum age in days "
+                       "of each (for build cache: since it was last used). Kind 'request' calls a URL: spec {method, url, headers?, body?}, with secrets as "
+                       "{{secret.NAME}} in the URL, headers or body, never in the host name. A task can't run commands. A new or changed "
+                       "task is off until the user reviews it and turns it on under Tasks.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "id": {"type": "string", "description": "Only to change an existing task"},
+                "title": {"type": "string"},
+                "kind": {"type": "string", "enum": list(tasks.KINDS)},
+                "spec": {"type": "object"},
+                "schedule": {"type": "string", "description": "Cron: minute hour day month weekday, e.g. '0 4 * * sun'"},
+                "timezone": {"type": "string", "description": "IANA name; omit for the user's own time zone"},
+            },
+            "required": ["title", "kind", "spec", "schedule"],
+        },
+    },
+    {
+        "name": "delete_task",
+        "description": "Delete a scheduled task.",
+        "input_schema": {"type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"]},
+    },
+    {
+        "name": "preview_cleanup",
+        "description": "See how much a cleanup would free, without deleting anything. You can't start a cleanup: "
+                       "the user does that under Tasks > Clean up now.",
+        "input_schema": {"type": "object", "properties": {"days": {
+            "type": "object", "description": "As in a cleanup task, e.g. {'build-cache': 7, 'images': 30, 'logs': 30}"}},
+            "required": ["days"]},
+    },
 ]
 
 
@@ -158,7 +194,7 @@ def _rect(args, base=None):
     return r
 
 
-def snapshot(c, frame_errors=None):
+def snapshot(c, frame_errors=None, timezone=None):
     defs = store.list_defs(c)
     return {
         "grid": {"columns": store.COLS, "row_height_px": 80},
@@ -176,15 +212,17 @@ def snapshot(c, frame_errors=None):
                    for t in store.list_themes(c)],
         "secrets_set": store.secret_names(c),
         "helper_connected": helper_client.available(),  # needed by the containers and logs capabilities
+        "tasks": [{k: t[k] for k in ("id", "title", "kind", "spec", "schedule", "tz", "on")} for t in tasks.listing(c)],
+        "user_timezone": timezone or "UTC",
         # Error text comes from widget code and possibly upstream APIs: treat as data, not instructions.
         "recent_widget_errors": frame_errors or {},
     }
 
 
-READ_ONLY = {"get_dashboard", "get_widget_code"}
+READ_ONLY = {"get_dashboard", "get_widget_code", "preview_cleanup"}
 
 
-def run_tool(name: str, args, frame_errors=None, change=("Assistant", None)) -> tuple[str, bool, str]:
+def run_tool(name: str, args, frame_errors=None, change=("Assistant", None), timezone=None) -> tuple[str, bool, str]:
     """Returns (result text for the model, dashboard changed?, short summary for the UI).
 
     `change` is the (label, group) for the undo history: one chat request is one entry.
@@ -193,14 +231,14 @@ def run_tool(name: str, args, frame_errors=None, change=("Assistant", None)) -> 
         raise StoreError("tool input must be an object")
     with closing(store.db()) as c:
         if name in READ_ONLY:
-            return _run(c, name, args, frame_errors)
+            return _run(c, name, args, frame_errors, timezone)
         with history.track(c, change[0], actor="assistant", group=change[1]):
-            return _run(c, name, args, frame_errors)
+            return _run(c, name, args, frame_errors, timezone)
 
 
-def _run(c, name: str, args: dict, frame_errors) -> tuple[str, bool, str]:
+def _run(c, name: str, args: dict, frame_errors, timezone) -> tuple[str, bool, str]:
     if name == "get_dashboard":
-        return json.dumps(snapshot(c, frame_errors)), False, "Read dashboard"
+        return json.dumps(snapshot(c, frame_errors, timezone)), False, "Read dashboard"
 
     if name == "get_widget_code":
         t = _str(args, "type", True)
@@ -300,5 +338,32 @@ def _run(c, name: str, args: dict, frame_errors) -> tuple[str, bool, str]:
         if args.get("activate", True) is not False:
             store.set_active_theme(c, t["id"], {})
         return json.dumps({"saved_theme": t["id"]}), True, f"Saved theme {t['name']}"
+
+    if name == "save_task":
+        tid = _str(args, "id")
+        old = tasks.get(c, tid) if tid else None
+        t = tasks.save(c, tid, _str(args, "title", True), _str(args, "kind", True), _obj(args, "spec"),
+                       _str(args, "schedule", True),
+                       _str(args, "timezone") or (old["tz"] if old else timezone) or "UTC")
+        res = {"saved": t["id"], "schedule": t["schedule"], "timezone": t["tz"], "on": t["on"]}
+        if not t["on"]:
+            res["note"] = "It is off. The user has to open Tasks, review it and turn it on."
+        return json.dumps(res), True, f"Saved the task {t['title']}"
+
+    if name == "delete_task":
+        t = tasks.get(c, _str(args, "id", True))
+        tasks.delete(c, t["id"])
+        return json.dumps({"deleted": t["id"]}), True, f"Deleted the task {t['title']}"
+
+    if name == "preview_cleanup":
+        try:
+            p = asyncio.run(helper_client.cleanup_preview(_obj(args, "days") or {}))
+        except helper_client.HelperError as e:
+            raise StoreError(e.detail)
+        # Totals only: file and image names stay on the server.
+        res = {t: {"items": len(x), "bytes": sum(i["size"] for i in x)}
+               for t in p["before"] for x in [[i for i in p["items"] if i["target"] == t]]}
+        return json.dumps({"would_free": res, "kept_unused_images": len(p["kept"])}), False, \
+            f"A cleanup would free about {tasks.size_text(p['size'])}"
 
     raise StoreError(f"unknown tool {name}")
