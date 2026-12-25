@@ -20,12 +20,17 @@ jobs:
           for f in static/*.js app/sdk.js; do node --check "$f"; done
           python3 -c "import json,glob; [json.load(open(f)) for f in glob.glob('widgets/*/manifest.json') + glob.glob('themes/*.json') + ['defaults/dashboard.json']]"
 
+      - name: Unit tests
+        run: |
+          python3 -m venv .venv && .venv/bin/pip install -q -r requirements.txt
+          .venv/bin/python -m unittest
+
       - name: Build image
         run: docker build -t labcanvas:ci .
 
       - name: Smoke test
         run: |
-          docker run -d --name labcanvas -p 8080:8080 labcanvas:ci
+          docker run -d --name labcanvas -p 8080:8080 -e LABCANVAS_AUTH=off labcanvas:ci
           for i in $(seq 30); do curl -sf localhost:8080/api/theme >/dev/null && break; sleep 1; done
           curl -sf localhost:8080/ | grep -q 'id="theme-vars"'
           test "$(curl -sf localhost:8080/api/theme | jq -r .id)" = neon-grid
@@ -34,6 +39,19 @@ jobs:
           wid=$(curl -sf localhost:8080/api/widgets | jq -r '.[0].id')
           curl -sf -D - -o /dev/null localhost:8080/frame/$wid | grep -qi "content-security-policy: default-src 'none'"
           curl -sf localhost:8080/fonts/space-grotesk.woff2 -o /dev/null
+
+      - name: Login and password reset
+        run: |
+          docker run -d --name login -p 8081:8080 labcanvas:ci
+          for i in $(seq 30); do curl -sf localhost:8081/ >/dev/null && break; sleep 1; done
+          code() { curl -s -o /dev/null -w '%{http_code}' -b jar -c jar -H 'X-LabCanvas: 1' "$@"; }
+          login() { code localhost:8081/api/auth/$1 --json "{\"password\": \"$2\"}"; }
+          test "$(code localhost:8081/api/widgets)" = 401
+          test "$(login setup 'correct horse battery')" = 200
+          test "$(code localhost:8081/api/widgets)" = 200
+          docker exec login python -m app.auth reset
+          test "$(code localhost:8081/api/widgets)" = 401
+          test "$(login setup 'another good password')" = 200
 
       - name: Server logs
         if: always()

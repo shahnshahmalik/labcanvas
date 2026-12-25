@@ -12,6 +12,8 @@ services:
       # Optional: let the Disks widget see host drives (read-only), then list them below.
       # - /:/hostfs:ro
     # environment:
+    #   LABCANVAS_PASSWORD: choose-a-long-one   # otherwise you choose it on the first visit
+    #   LABCANVAS_AUTH: "off"                   # only behind a proxy that has its own login
     #   LABCANVAS_DISK_PATHS: /hostfs
     hostname: homelab   # shown by the System info widget
 

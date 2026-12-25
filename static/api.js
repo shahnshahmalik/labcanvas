@@ -1,10 +1,19 @@
+// Sent with every request: the server refuses changes without it, so other sites can't make them.
+const HEADERS = { "X-LabCanvas": "1" };
+
+// The session ended (expired, or signed out elsewhere): show the login again.
+const expired = (r, path) => {
+  if (r.status === 401 && !path.startsWith("/auth/")) dispatchEvent(new Event("labcanvas:signed-out"));
+};
+
 export const api = async (path, method = "GET", body) => {
   const r = await fetch("/api" + path, {
     method,
-    headers: body !== undefined ? { "Content-Type": "application/json" } : {},
+    headers: { ...HEADERS, ...(body !== undefined ? { "Content-Type": "application/json" } : {}) },
     body: body !== undefined ? JSON.stringify(body) : undefined,
   });
   if (!r.ok) {
+    expired(r, path);
     let detail = `${method} ${path} failed: ${r.status}`;
     try { detail = (await r.json()).detail || detail; } catch {}
     throw new Error(typeof detail === "string" ? detail : JSON.stringify(detail));
@@ -15,9 +24,10 @@ export const api = async (path, method = "GET", body) => {
 /** POST and read a text/event-stream response, calling onEvent for each `data:` JSON payload. */
 export async function streamPost(path, body, onEvent, signal) {
   const r = await fetch("/api" + path, {
-    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal,
+    method: "POST", headers: { ...HEADERS, "Content-Type": "application/json" }, body: JSON.stringify(body), signal,
   });
   if (!r.ok) {
+    expired(r, path);
     let detail = `request failed: ${r.status}`;
     try { detail = (await r.json()).detail || detail; } catch {}
     throw new Error(typeof detail === "string" ? detail : JSON.stringify(detail));

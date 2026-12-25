@@ -15,9 +15,19 @@ hosts or secrets it wasn't granted, or obtain the AI provider key.
 
 ## Deployment notes
 
-- **LabCanvas has no login yet.** Anyone who can reach it can change the dashboard, read widget
-  data and spend the configured AI key. Run it on a trusted network or behind a reverse proxy
-  that adds authentication.
+- **Update to 0.4.0 or later.** Earlier versions have no login: anyone who can reach them can change
+  the dashboard, read widget data and spend the configured AI key.
+- The first visitor of a new install, or of one just upgraded to 0.4.0, chooses the password. Open it
+  right away or set `LABCANVAS_PASSWORD`.
+- The password is stored as a salted scrypt hash, and session and device tokens only as hashes.
+- Wrong passwords are limited per address (IPv6: per /64) and for all unknown devices together. The
+  second limit is what counts behind a reverse proxy, where addresses can be shared or forged. The
+  counters are in memory and start over when LabCanvas restarts.
+- Each wrong password is logged as `wrong password from <address>`, for tools such as fail2ban.
+- Cookies are shared by all ports of a host name. If you run apps you don't trust on the same
+  machine, give LabCanvas its own host name.
+- `LABCANVAS_AUTH=off` removes the login. Use it only behind a proxy that authenticates, and make
+  sure LabCanvas can't be reached around that proxy.
 - Secrets and AI keys are stored unencrypted in the SQLite database (`/data` in Docker). Protect
   that volume like any credential store.
 - The widget sandbox and its known limits are documented in

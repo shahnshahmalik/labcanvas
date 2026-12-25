@@ -24,6 +24,7 @@ running safely in a sandbox. Made for the homelab: light enough for a Raspberry 
   homepage-style services launcher with up/down status.
 - **Sandboxed by design.** Every widget runs in an isolated iframe with no network access of its
   own. It can only reach the hosts, secrets and server features *you* approve, through a proxy.
+- **Protected by a password**, with limits that stop guessing without locking you out.
 - **Themes are just files.** Five built in (Neon Grid, Midnight, Paper, Ember, Cadmium), each a small JSON
   file of design tokens you can copy and edit, or let the AI design one for you.
 - **A widget ecosystem.** Install widgets from any GitHub repo, or download a widget you made as a
@@ -37,7 +38,7 @@ running safely in a sandbox. Made for the homelab: light enough for a Raspberry 
 docker run -d --name labcanvas -p 8080:8080 -v labcanvas-data:/data ghcr.io/shahnshahmalik/labcanvas:latest
 ```
 
-Then open **http://localhost:8080**. A fresh install starts with the Neon Grid theme and a starter
+Then open **http://localhost:8080** and choose a password. A fresh install starts with the Neon Grid theme and a starter
 layout. To try the assistant, click **✦ Assistant**, open its settings and add your API key.
 
 LabCanvas works on phones too and can be installed as an app (*Install* in Chrome or Edge, *Add to
@@ -167,15 +168,31 @@ The full manifest format, SDK reference and publishing guide are in [WIDGETS.md]
 Details and known limits are in [WIDGETS.md](WIDGETS.md#security-model) and
 [SECURITY.md](SECURITY.md).
 
-> [!IMPORTANT]
-> LabCanvas has **no login yet**. Run it on your home network or behind a reverse proxy with
-> authentication (Authelia, Authentik, Cloudflare Access, Tailscale, …).
+## Login
+
+![The first visit: choosing a password](docs/screenshots/login.png)
+
+LabCanvas has one password, chosen on the first visit. Whoever opens a new install first sets it, so
+open it right after installing, or set `LABCANVAS_PASSWORD`.
+
+- **Guessing doesn't work.** Each address gets 5 tries, then waits up to 15 minutes between tries. All
+  unknown devices together get 100 wrong tries an hour, however many addresses they use. Passwords
+  that are easy to guess are refused.
+- **You don't get locked out.** Devices that are signed in keep working during an attack, and a device
+  that has signed in before has its own limit. No limit lasts longer than an hour after the guessing stops.
+- **Forgot the password?** Run `docker exec labcanvas python -m app.auth reset`, then open LabCanvas
+  and choose a new one. Your dashboard stays as it is.
+- **Already behind a login** (Authelia, Authentik, Cloudflare Access, …)? Set `LABCANVAS_AUTH=off`.
+
+Use **https://** if you reach LabCanvas over the internet: without it, the password travels unencrypted.
 
 ## Configuration
 
 | Variable | Default | Purpose |
 |---|---|---|
 | `LABCANVAS_DB` | `/data/canvas.db` in Docker | SQLite database location |
+| `LABCANVAS_PASSWORD` | not set | Sets the password; it can't be changed in the UI then |
+| `LABCANVAS_AUTH` | `on` | `off` removes the login, for installs behind a proxy that has its own |
 | `LABCANVAS_DISK_PATHS` | auto | Comma-separated mount points for the Disks widget, e.g. `/hostfs,/hostfs-usb` |
 
 Everything else (AI provider, secrets, theme, layout) is set in the UI. What a brand-new install
@@ -197,7 +214,8 @@ docker run -d --name labcanvas -p 8080:8080 -v labcanvas-data:/data \
 
 ## Roadmap
 
-- [ ] Login and multi-user access
+- [x] Login
+- [ ] Several users
 - [ ] Docker auto-discovery to fill the Services widget
 - [ ] Dashboard export and import
 - [ ] Streaming replies for OpenAI and Ollama

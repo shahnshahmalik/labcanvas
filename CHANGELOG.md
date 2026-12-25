@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.4.0
+
+**Security release: LabCanvas now has a login.** Until now, anyone who could reach it could change the
+dashboard and spend your AI key. Please update.
+
+What changes when you upgrade:
+
+- **Choose a password.** LabCanvas asks for one the first time you open it after the update. Do it right
+  away: whoever opens it first sets it. Or set `LABCANVAS_PASSWORD` before updating.
+- **Your dashboard stays as it is**: widgets, themes, secrets and chats are kept.
+- **Already behind a login** (Authelia, Authentik, Cloudflare Access, …)? Set `LABCANVAS_AUTH=off`.
+- **Scripts that call the API** need a session cookie, and an `X-LabCanvas: 1` header for changes.
+
+New:
+
+- One password for the dashboard. Devices stay signed in for 30 days after their last visit. Change the
+  password or sign out under *Account*; changing it signs out every other device.
+- Protection against password guessing: growing waits per address, an overall limit that also stops
+  attacks from many addresses, and no easy passwords. An attack can't lock out devices you already use.
+- Forgot the password? `docker exec labcanvas python -m app.auth reset`
+
 ## 0.3.1
 
 - Cadmium theme: widget cards have a soft drop shadow.
