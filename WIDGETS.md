@@ -73,7 +73,8 @@ How installing works:
 temperature and host info), `ping` (check whether URLs respond; status and latency only),
 `containers` (names, images, status, ports) and `logs` (the log of every container, which can contain
 private data), and `data` (the values the user's scripts publish). `containers` and `logs` need the
-optional helper, `data` needs the script runner. Like hosts and secrets, the user approves
+optional helper, `data` needs the script runner. `page` lets the widget show a web page; the user
+approves its exact address. Like hosts and secrets, the user approves
 capabilities per widget.
 
 Prop types: `string`, `text` (multi-line), `number`, `boolean`, `select` (with `options`).
@@ -99,6 +100,7 @@ An HTML fragment placed in `<body>`. The SDK is available as `window.hosted`:
 | `await hosted.containers()` | `[{id, name, image, state, status, health, created, project, ports}]` (needs capability `containers`) |
 | `await hosted.logs(name, {tail, since})` | `{container, lines: [{time, stream, text}], truncated}`; `tail` up to 500, `since` in Unix seconds (needs capability `logs`) |
 | `await hosted.data(name)` | `{value, time}` last published by a script under that name, or `null`; with a list of names, `{name: …}` (needs capability `data`) |
+| `await hosted.page(url)` | shows a web page in place of the widget; `false` until the user has approved that exact address, `null` shows the widget again (needs capability `page`) |
 | `hosted.every(ms, fn)` | run `fn` now and every `ms`, pausing while the page is hidden; returns a stop function |
 | `hosted.sparkline(values, opts)` | inline SVG sparkline string (`width`, `height`, `color`, `min`, `max`, `fill`) |
 | `hosted.formatBytes(n)` | `1536` → `"1.5 KB"` |
@@ -152,6 +154,11 @@ The code is in `script.py`; what it can use is in the README under [Scripts](REA
 - Containers: LabCanvas has no access to Docker. The helper (`app/helper.py`) holds the socket, has no
   network, and answers two read-only questions over a private Unix socket. It leaves out environment
   variables, labels and mounts.
+- Web pages (capability `page`): the dashboard draws the page, never the widget, whose own CSP keeps
+  `frame-src 'none'`. The user approves one exact address per widget, because a widget that could
+  choose addresses could send data in them. The page keeps its own origin, so its logins work. It
+  can't read or replace the dashboard, and the dashboard's own address is refused. `/frame/` responses
+  carry `sandbox allow-scripts` themselves, so a page can't load widget code with the dashboard's origin.
 - Undo (`app/history.py`) can't widen access: it only brings back permissions the user had approved,
   and a widget still can't use more than its current manifest declares. The AI has no undo tool.
 
@@ -163,6 +170,8 @@ The code is in `script.py`; what it can use is in the README under [Scripts](REA
   load, blanks the frame and flags it — but the request has already been sent. Secrets never
   enter the frame, so they can't leak this way. Container logs do, so allow `logs` only for widgets
   whose code you trust.
+- **Web pages** are ordinary websites: one can follow links, and show anything inside its box, such as a
+  fake login. Approve only sites you trust.
 - DNS check-then-connect is not pinned (TOCTOU) — a fast-flipping rebind could slip through.
 - There is one password and no roles: anyone signed in can use everything, including the AI chat
   (which spends the configured provider key).

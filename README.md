@@ -282,6 +282,7 @@ themes, scripts and other tasks, or several of them that belong together.
 - All traffic goes through the server's proxy, which only allows the **hosts** the widget
   declared *and* you approved. **Secrets** (API keys) are written into requests by the server, so a
   widget never sees them. **Capabilities** such as reading system stats are approved the same way.
+- A widget can show a **web page**, such as another app on your server, once you approve its exact address.
 - A widget update can't quietly gain access: new permissions need your approval again.
 
 Details and known limits are in [WIDGETS.md](WIDGETS.md#security-model) and

@@ -3,6 +3,7 @@ import { h } from "preact";
 import { useState, useEffect, useRef } from "preact/hooks";
 import htm from "htm";
 import { api, dataQuery, logQuery, streamPost } from "/api.js";
+import { pageUrl } from "/ui.js";
 
 const html = htm.bind(h);
 const CELL_W = 106, CELL_H = 80, GAP = 12; // a typical dashboard cell, for previewing at real size
@@ -88,6 +89,7 @@ export function Editor({ wid }) {
         window.open(url.href, "_blank", "noopener,noreferrer");
         return null;
       },
+      page: async (p) => { if (p.url != null) pageUrl(p.url); return false; }, // shown on the dashboard only
       "props.set": async () => null, // settings changes aren't saved from a preview
     };
     const onMessage = async (e) => {
