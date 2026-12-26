@@ -1,57 +1,112 @@
 <style>
-  .rows { display: flex; flex-direction: column; gap: 6px; }
-  .row { display: grid; grid-template-columns: minmax(0, 1fr) auto 90px; gap: 10px; align-items: center;
-    padding: 6px 8px; background: var(--surface); border-radius: calc(var(--radius) * .5); }
-  .sym { font-family: var(--font-display); font-weight: 600; text-transform: uppercase; }
-  .name { font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .price { text-align: right; font-variant-numeric: tabular-nums; font-family: var(--font-display); }
-  .chg { font-size: 11px; text-align: right; }
-  .up { color: var(--success); } .down { color: var(--danger); }
-  .foot { margin-top: 6px; font-size: 11px; }
-  @media (max-width: 260px) { .row { grid-template-columns: 1fr auto; } .chart { display: none; } }
+  .wrap { height: 100%; min-height: min-content; display: flex; flex-direction: column; }
+  .head, .asset { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(48px, 1.3fr) 118px; gap: 12px; align-items: center; }
+  .head { padding-bottom: 4px; }
+  .head > :last-child, .right { text-align: right; }
+  .list { flex: 1; display: flex; flex-direction: column; }
+  .asset { flex: 1 0 40px; max-height: 64px; border-top: 1px solid var(--border); }
+  .sym { font: 600 14px/1.25 var(--font-display); text-transform: uppercase; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .name { font-size: 11px; line-height: 1.3; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .price { font: 600 14px/1.25 var(--font-display); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .chg { display: inline-block; margin-top: 2px; padding: 1px 5px; border-radius: 4px; font-size: 11px; line-height: 1.3; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .up { color: var(--success); } .down { color: var(--danger); } .flat { color: var(--muted); }
+  .chg.up { background: color-mix(in srgb, var(--success) 12%, transparent); }
+  .chg.down { background: color-mix(in srgb, var(--danger) 12%, transparent); }
+  .chart svg { display: block; width: 100%; height: 28px; overflow: visible; }
+  .chart path, .chart line { fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+  .chart .area { fill: currentColor; stroke: none; opacity: .12; }
+  .chart line { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 2 3; opacity: .7; }
+  .problem { grid-column: 2 / -1; font-size: 11px; color: var(--muted); text-align: right; }
+  .foot { padding-top: 6px; border-top: 1px solid var(--border); font-size: 11px; color: var(--muted); }
+  .foot.old { color: var(--danger); }
+  @media (max-width: 300px) { .head { display: none; } }
+  @media (max-width: 270px) { .asset { grid-template-columns: minmax(0, 1fr) auto; } .chart { display: none; } .problem { grid-column: 2; } }
 </style>
-<div id="out" class="muted">Loading…</div>
+<div id="out" class="wrap muted">Loading…</div>
 <script>
   const out = document.getElementById("out");
-  const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
-  let timer;
+  const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+  const clock = (t) => new Date(t).toLocaleString([], { ...(Date.now() - t > 20 * 36e5 ? { day: "numeric", month: "short" } : {}), hour: "2-digit", minute: "2-digit" });
+  const pct = (from, to) => (from > 0 && to > 0 ? (to / from - 1) * 100 : null);
+  const OLD = 15 * 60e3;       // from here on, prices that can't be refreshed are marked as old
+  let data = {}, saved = "", run = 0, stop, waitUntil = 0;
 
-  async function load(h) {
-    const ids = String(h.props.coins || "").toLowerCase().split(/[\s,]+/).filter((x) => /^[a-z0-9-]+$/.test(x)).slice(0, 12);
-    const cur = h.props.currency || "usd";
-    if (!ids.length) { out.innerHTML = '<span class="error">Add coin ids in settings, e.g. bitcoin</span>'; return; }
-    try {
-      const r = await h.fetch(`https://api.coingecko.com/api/v3/coins/markets?vs_currency=${cur}&ids=${ids.join(",")}&sparkline=true&price_change_percentage=24h`);
-      if (r.status === 429) throw new Error("CoinGecko rate limit; slowing down");
-      if (!r.ok) throw new Error(`CoinGecko HTTP ${r.status}`);
-      const coins = await r.json();
-      const fmt = new Intl.NumberFormat(undefined, { style: "currency", currency: cur.toUpperCase(), maximumFractionDigits: 2 });
-      const small = new Intl.NumberFormat(undefined, { style: "currency", currency: cur.toUpperCase(), maximumSignificantDigits: 4 });
-      const order = Object.fromEntries(ids.map((id, i) => [id, i]));
-      coins.sort((a, b) => order[a.id] - order[b.id]);
-      out.className = "";
-      out.innerHTML = `<div class="rows">${coins.map((c) => {
-        const ch = c.price_change_percentage_24h ?? 0, cls = ch >= 0 ? "up" : "down";
-        const pts = (c.sparkline_in_7d?.price || []).filter((_, i, a) => i % 2 === 0 || i === a.length - 1);
-        return `<div class="row"><div><div class="sym">${esc(c.symbol)}</div><div class="name muted">${esc(c.name)}</div></div>
-          <div><div class="price">${(c.current_price < 1 ? small : fmt).format(c.current_price)}</div>
-            <div class="chg ${cls}">${ch >= 0 ? "▲" : "▼"} ${Math.abs(ch).toFixed(2)}%</div></div>
-          <div class="chart">${h.sparkline(pts, { width: 90, height: 30, color: ch >= 0 ? "var(--success)" : "var(--danger)" })}</div></div>`;
-      }).join("")}</div><div class="foot muted">7-day trend · updated ${new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</div>`;
-      await h.storage.set("last", out.innerHTML.slice(0, 60000));
-      await h.storage.set("lastAt", Date.now());
-    } catch (e) {
-      // Keep showing the last good prices; only mention the error once they are stale (>15 min).
-      const cached = await h.storage.get("last").catch(() => null);
-      if (cached && !out.querySelector(".rows")) { out.className = ""; out.innerHTML = cached; }
-      const age = Date.now() - ((await h.storage.get("lastAt").catch(() => 0)) || 0);
-      if (!cached || age > 15 * 60e3) out.insertAdjacentHTML("beforeend", `<div class="error foot">${esc(e.message)}</div>`);
+  // What to show, in the order of the settings.
+  function assets(props) {
+    const cur = props.currency || "usd", seen = new Set(), list = [];
+    for (const word of String(props.coins || "").split(/[\s,]+/).filter(Boolean)) {
+      const a = { key: word.toLowerCase() + ":" + cur, id: word.toLowerCase(), symbol: word };
+      if (!seen.has(a.key)) { seen.add(a.key); list.push(a); }
+    }
+    return list.slice(0, 12);
+  }
+
+  function price(v, currency, decimals) {
+    const digits = decimals ? { minimumFractionDigits: decimals, maximumFractionDigits: decimals } : v < 1 ? { maximumSignificantDigits: 4 } : { minimumFractionDigits: 2, maximumFractionDigits: 2 };
+    if (currency) try { return new Intl.NumberFormat(undefined, { style: "currency", currency, currencyDisplay: "narrowSymbol", ...(currency === "JPY" && v >= 1 ? {} : digits) }).format(v); } catch {}
+    return new Intl.NumberFormat(undefined, digits).format(v);
+  }
+  // About 60 points are enough for a small chart; the last one always stays.
+  const thin = (p) => { const step = Math.ceil(p.length / 60); return p.filter((_, i) => (p.length - 1 - i) % step === 0).map((x) => Number(x.toPrecision(6))); };
+
+  async function coins(h, list, cur) {
+    if (Date.now() < waitUntil) throw new Error("CoinGecko is busy");
+    const r = await h.fetch(`https://api.coingecko.com/api/v3/coins/markets?vs_currency=${cur}&ids=${encodeURIComponent(list.map((a) => a.id).join(","))}&sparkline=true&price_change_percentage=24h`);
+    if (r.status === 429) { waitUntil = Date.now() + 3 * 60e3; throw new Error("CoinGecko is busy"); }
+    if (!r.ok) throw new Error(`CoinGecko doesn't answer (${r.status})`);
+    const found = Object.fromEntries((await r.json()).map((c) => [c.id, c]));
+    for (const a of list) {
+      const c = found[a.id];
+      data[a.key] = c && c.current_price != null
+        ? { at: Date.now(), symbol: c.symbol, name: c.name, price: c.current_price, currency: cur.toUpperCase(), day: c.price_change_percentage_24h, points: thin((c.sparkline_in_7d?.price || []).filter((x) => x != null)) }
+        : { at: Date.now(), problem: "Not found on CoinGecko" };
     }
   }
+
+  function chart(p) {
+    if (p.length < 2) return "";
+    const lo = Math.min(...p), span = Math.max(...p) - lo || 1;
+    const y = (v) => (27 - ((v - lo) / span) * 26).toFixed(1), x = (i) => ((i / (p.length - 1)) * 100).toFixed(1);
+    const line = p.map((v, i) => `${i ? "L" : "M"}${x(i)},${y(v)}`).join("");
+    return `<svg viewBox="0 0 100 28" preserveAspectRatio="none" aria-hidden="true"><path class="area" d="${line}L100,28L0,28Z"/><line x1="0" x2="100" y1="${y(p[0])}" y2="${y(p[0])}"/><path d="${line}"/></svg>`;
+  }
+  const dir = (n) => (n == null || Math.abs(n) < 0.005 ? "flat" : n > 0 ? "up" : "down");
+  const change = (n) => (n == null ? "–" : `${{ up: "▲", down: "▼", flat: "•" }[dir(n)]} ${Math.abs(n).toFixed(2)}%`);
+
+  function render(list, error) {
+    if (!list.length) { out.innerHTML = '<span class="muted">Add coin ids in settings (⚙), e.g. bitcoin</span>'; return; }
+    const known = list.filter((a) => data[a.key]);
+    if (!known.length) { out.innerHTML = error ? `<span class="error">${esc(error)}. Trying again soon.</span>` : '<span class="muted">Loading…</span>'; return; }
+    out.className = "wrap";
+    const rows = list.map((a) => {
+      const d = data[a.key];
+      if (!d || d.problem) return `<div class="asset"><div class="sym">${esc(a.symbol)}</div><div class="problem">${esc(d ? d.problem : error || "Loading…")}</div></div>`;
+      const week = pct(d.points[0], d.points[d.points.length - 1]);
+      return `<div class="asset"><div><div class="sym">${esc(d.symbol)}</div><div class="name" title="${esc(d.name)}">${esc(d.name)}</div></div>
+        <div class="chart ${dir(week)}" title="Past week: ${change(week)}">${chart(d.points)}</div>
+        <div class="right"><div class="price">${price(d.price, d.currency, d.decimals)}</div><div class="chg ${dir(d.day)}">${change(d.day)}</div></div></div>`;
+    }).join("");
+    const oldest = Math.min(...known.map((a) => data[a.key].at)), old = error && Date.now() - oldest > OLD;
+    out.innerHTML = `<div class="head label"><span>Coin</span><span>Past week</span><span>Price · 24 h</span></div><div class="list">${rows}</div>
+      <div class="foot ${old ? "old" : ""}">${error ? `${old ? "⚠ " : ""}${esc(error)} · prices from ${clock(oldest)}` : `Updated ${clock(oldest)}`}</div>`;
+  }
+
+  async function load(h, mine) {
+    const list = assets(h.props), cur = h.props.currency || "usd";
+    render(list);
+    const jobs = list.length ? [coins(h, list, cur)] : [];
+    const failed = (await Promise.allSettled(jobs)).filter((j) => j.status === "rejected").map((j) => j.reason?.message || "Can't refresh");
+    if (mine !== run) return;   // the settings changed while this was loading
+    render(list, [...new Set(failed)].join(", "));
+    data = Object.fromEntries(list.filter((a) => data[a.key]).map((a) => [a.key, data[a.key]]));
+    const text = JSON.stringify(data);
+    if (text !== saved && !failed.length) { saved = text; h.storage.set("prices", data).catch(() => {}); }
+  }
+
   hosted.ready.then(async (h) => {
-    const cached = await h.storage.get("last").catch(() => null);
-    if (cached) { out.className = ""; out.innerHTML = cached; }
-    const start = () => { clearInterval(timer); load(h); timer = setInterval(() => load(h), Math.max(30, Number(h.props.refresh) || 60) * 1000); };
+    data = (await h.storage.get("prices").catch(() => null)) || {};
+    h.storage.remove("last").catch(() => {}); h.storage.remove("lastAt").catch(() => {});   // from the previous version
+    const start = () => { stop?.(); const mine = ++run; stop = h.every(Math.max(30, Number(h.props.refresh) || 60) * 1000, () => load(h, mine)); };
     start(); h.onProps(start);
   });
 </script>
