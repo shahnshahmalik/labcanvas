@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.0.1
 
 - **Crypto prices, redesigned.** The week's chart is wider and has its own colour and a line for where the week began, separate
   from the 24-hour change. Unknown coins are named instead of left out, a failed refresh shows one short note instead of a
