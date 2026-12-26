@@ -7,6 +7,7 @@ import sqlite3
 import uuid
 from contextlib import closing
 from pathlib import Path
+from urllib.parse import urlsplit
 
 # LABCANVAS_DB, with the older HOSTED_DB / CANVAS_DB names still honoured.
 DB_PATH = os.environ.get("LABCANVAS_DB") or os.environ.get("HOSTED_DB") or os.environ.get("CANVAS_DB") or "data/canvas.db"
@@ -42,6 +43,8 @@ CAPABILITIES = {
     "logs": "read the logs of every container, which can include passwords and other private data",
     # What scripts publish (app/scripts.py).
     "data": "read the values your scripts publish",
+    # Drawn by the dashboard, not by the widget. The user approves the exact address (allow_page).
+    "page": "show a web page, after you approve its address",
 }
 PERM_KEYS = ("hosts", "secrets", "capabilities")
 EMPTY_PERMS = {"hosts": [], "secrets": [], "capabilities": []}
@@ -400,7 +403,30 @@ def grant_widget(c, wid):
     d = t and get_def(c, t, with_code=False)
     if not d:
         raise StoreError("widget has no type")
-    c.execute("UPDATE widgets SET grants=? WHERE id=?", (json.dumps(d["permissions"]), wid))
+    page = json.loads(r["grants"]).get("page")  # approved separately, see allow_page
+    grants = {**d["permissions"], **({"page": page} if page else {})}
+    c.execute("UPDATE widgets SET grants=? WHERE id=?", (json.dumps(grants), wid))
+    c.commit()
+    return row_to_widget(c, get_widget_row(c, wid))
+
+
+def allow_page(c, wid, url: str):
+    """User approval: this widget may show the web page at exactly this address, and no other."""
+    r = get_widget_row(c, wid)
+    t = json.loads(r["config"]).get("type")
+    d = t and get_def(c, t, with_code=False)
+    if not d or "page" not in d["permissions"]["capabilities"]:
+        raise StoreError("this widget doesn't ask to show web pages")
+    try:
+        u = urlsplit(url)
+        ok = u.scheme in ("http", "https") and u.hostname and "@" not in u.netloc and (u.port or 1)
+    except ValueError:
+        ok = False
+    if not ok or len(url) > 2000 or not re.fullmatch(r"[!-~]+", url):
+        raise StoreError("not a web address that can be shown")
+    grants = {**EMPTY_PERMS, **json.loads(r["grants"]), "page": url}
+    grants["capabilities"] = sorted({*grants["capabilities"], "page"})
+    c.execute("UPDATE widgets SET grants=? WHERE id=?", (json.dumps(grants), wid))
     c.commit()
     return row_to_widget(c, get_widget_row(c, wid))
 

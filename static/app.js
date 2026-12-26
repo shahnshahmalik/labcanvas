@@ -7,7 +7,7 @@ import { Editor } from "/editor.js";
 import { Account, Gate } from "/login.js";
 import { Plugins } from "/plugins.js";
 import { Tasks, waiting } from "/tasks.js";
-import { DefMeta, Modal, Permissions, permissionSummary } from "/ui.js";
+import { pageUrl, DefMeta, Modal, Permissions, permissionSummary } from "/ui.js";
 
 const html = htm.bind(h);
 const COLS = 12, GAP = 12, ROW = 80, MAX_H = 20;
@@ -75,6 +75,11 @@ const propsFor = (w, def) => {
   return { ...defaults, ...(w.config.props || {}) };
 };
 
+// For web pages shown in a widget. They keep their own origin, or logins wouldn't work there; pageUrl()
+// refuses ours. Not allowed: replacing the dashboard (top navigation), camera, microphone or location.
+const PAGE_SANDBOX = "allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads";
+const PAGE_ALLOW = "autoplay; fullscreen; encrypted-media; picture-in-picture; clipboard-write";
+
 function App({ auth }) {
   const [widgets, setWidgetsState] = useState([]);
   const latest = useRef([]); // always-current list, so rapid actions never use stale state
@@ -90,6 +95,7 @@ function App({ auth }) {
   const [themes, setThemes] = useState([]);
   const [chatOpen, setChatOpen] = useState(localStorage.getItem("hosted.chat") === "1" && innerWidth > 760); // a full-screen sheet on phones, so don't reopen it there
   const [nonces, setNonces] = useState({}); // wid -> manual reload counter (part of the frame key)
+  const [pages, setPages] = useState({}); // wid -> address of the web page the widget wants to show
   const gridRef = useRef();
   const frames = useRef({}); // wid -> iframe element
   const loads = useRef({}); // frame key -> load count (navigation detection)
@@ -161,6 +167,10 @@ function App({ auth }) {
     return saved;
   };
 
+  // The approval is for one exact address: a widget that could pick any address could send data in it.
+  const pageAllowed = (w, url) => w.grants?.page === url && (w.grants.capabilities || []).includes("page")
+    && !!ctx.current.defs[w.config.type]?.permissions.capabilities.includes("page");
+
   const handlers = {
     fetch: (w, p) => api(`/widgets/${w.id}/proxy`, "POST", p),
     "storage.get": async (w, p) => (await api(`/widgets/${w.id}/storage/${encodeURIComponent(p.key)}`)).value,
@@ -180,6 +190,11 @@ function App({ auth }) {
       window.open(url.href, "_blank", "noopener,noreferrer");
       return null;
     },
+    page: async (w, p) => {
+      const url = p.url == null ? null : pageUrl(p.url);
+      setPages((s) => ({ ...s, [w.id]: url }));
+      return !!url && pageAllowed(w, url);
+    },
     "props.set": async (w, p) => {
       const props = { ...(w.config.props || {}), ...(p.props || {}) };
       await saveWidget({ ...w, config: { ...w.config, props } }, true);
@@ -195,7 +210,10 @@ function App({ auth }) {
       const wid = Object.keys(frames.current).find((k) => frames.current[k]?.contentWindow === e.source);
       const w = wid && latest.current.find((x) => x.id === wid);
       if (!w) return;
-      if (m.type === "hello") return post(wid, { type: "init", payload: framePayload(w) });
+      if (m.type === "hello") {
+        setPages((s) => (s[wid] ? { ...s, [wid]: null } : s));
+        return post(wid, { type: "init", payload: framePayload(w) });
+      }
       if (m.type === "error") return setFrameErrors((s) => ({ ...s, [wid]: String(m.payload?.message || "error") }));
       if (m.type === "size") return fitTo.current(w, Number(m.payload?.height));
       const handler = handlers[m.type];
@@ -260,6 +278,11 @@ function App({ auth }) {
     const w = await api(`/widgets/${id}/grant`, "POST");
     setWidgets(latest.current.map((x) => (x.id === id ? w : x)));
     reload(id);
+  };
+
+  const allowPage = async (id, url) => {
+    const w = await api(`/widgets/${id}/page`, "POST", { url });
+    setWidgets(latest.current.map((x) => (x.id === id ? w : x)));
   };
 
   const start = (e, w, mode) => {
@@ -343,7 +366,12 @@ function App({ auth }) {
         }
         const def = defs[w.config.type];
         const pending = { hosts: [], secrets: [], capabilities: [], ...(w.pending || {}) };
-        const needsAllow = pending.hosts.length + pending.secrets.length + pending.capabilities.length > 0;
+        const declares = def?.permissions.capabilities.includes("page");
+        const page = declares && pages[w.id];
+        const showPage = page && pageAllowed(w, page);
+        // Approving an address includes the "page" capability, so ask only once.
+        const others = page ? pending.capabilities.filter((x) => x !== "page") : pending.capabilities;
+        const needsAllow = pending.hosts.length + pending.secrets.length + others.length > 0;
         const fk = frameKey(w);
         const missing = (w.grants?.secrets || []).filter((n) => !secretNames.includes(n));
         return html`
@@ -361,6 +389,11 @@ function App({ auth }) {
                 <span title=${permissionSummary(pending)}>Needs permission: ${permissionSummary(pending)}</span>
                 <button onClick=${() => allow(w.id)}>Allow</button>
               </div>`}
+            ${!needsAllow && page && !showPage && html`
+              <div class="allow-bar page">
+                <span>Show this web page here? <b>${page}</b><br/>It works like a normal website in this box. Only allow sites you trust.</span>
+                <button onClick=${() => allowPage(w.id, page)}>Allow</button>
+              </div>`}
             ${frameErrors[w.id] && html`
               <div class="frame-error" title=${frameErrors[w.id]}>
                 <span>${frameErrors[w.id]}</span>
@@ -371,11 +404,13 @@ function App({ auth }) {
                         onCancel=${() => setEditing(null)}
                         onSave=${async (next) => { await saveWidget(next); setEditing(null); }} />`
               : null}
-            <iframe key=${fk} class=${"widget-frame" + (editing === w.id ? " hidden" : "")}
+            <iframe key=${fk} class=${"widget-frame" + (editing === w.id || showPage ? " hidden" : "")}
                     src=${"/frame/" + w.id} sandbox="allow-scripts" referrerpolicy="no-referrer"
                     title=${w.title}
                     ref=${(el) => { if (el) frames.current[w.id] = el; }}
                     onLoad=${(e) => onFrameLoad(w.id, fk, e.currentTarget)}></iframe>
+            ${showPage && html`<iframe key=${"page:" + page} class=${"widget-frame web-page" + (editing === w.id ? " hidden" : "")}
+                    src=${page} sandbox=${PAGE_SANDBOX} allow=${PAGE_ALLOW} referrerpolicy="no-referrer" title=${w.title + ": " + page}></iframe>`}
             ${!compact && html`<div class="resize" title="Drag to resize. Double-click to fit the content."
                  onPointerDown=${(e) => start(e, w, "resize")} onDblClick=${() => fit(w)}></div>`}
           </div>`;

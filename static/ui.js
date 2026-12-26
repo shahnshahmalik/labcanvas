@@ -21,12 +21,24 @@ export const CAPABILITY_LABELS = {
   containers: "See your containers (names, images, status, ports)",
   logs: "Read the logs of every container, which can include passwords and other private data",
   data: "Read the values your scripts publish",
+  page: "Show a web page, after you approve its address",
 };
 export const permissionSummary = (p) => [
   ...(p.hosts || []),
   ...(p.secrets || []).map((s) => "secret " + s),
   ...(p.capabilities || []).map((c) => (CAPABILITY_LABELS[c] || c).toLowerCase()),
 ].join(", ");
+
+// The address of a web page a widget wants to show, or an error if it can't be shown.
+export function pageUrl(value) {
+  const url = new URL(value);
+  if (!["http:", "https:"].includes(url.protocol)) throw new Error("only http(s) pages can be shown");
+  if (url.username || url.password) throw new Error("the address can't contain a password");
+  // With our own origin the page could take over the dashboard.
+  if (url.host === location.host) throw new Error("LabCanvas can't show itself");
+  if (location.protocol === "https:" && url.protocol === "http:") throw new Error("browsers don't show http pages inside an https dashboard");
+  return url.href;
+}
 
 export function Permissions({ perms, secretNames }) {
   const { hosts = [], secrets = [], capabilities = [], devices = [] } = perms || {};

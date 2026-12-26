@@ -103,6 +103,9 @@
     setProps: (props) => call("props.set", { props }),
     /** Open an http(s) link in a new tab. Only works from a user click (e.g. inside a click handler). */
     openUrl: (url) => call("open", { url: String(url) }),
+    /** Show a web page in place of this widget (needs the "page" capability); null shows the widget again.
+        False while the user hasn't approved this exact address: LabCanvas asks, then shows the page itself. */
+    page: (url) => call("page", { url: url == null || url === "" ? null : String(url) }),
     onProps: (fn) => { propListeners.add(fn); return () => propListeners.delete(fn); },
     /** Host stats (needs the "system" capability): {cpu, memory, disks, io, temps, info}. */
     system: () => call("system", {}),

@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- **Web pages in widgets.** Ask the assistant for a widget that shows one of your apps, then approve its address on the
+  dashboard. Each approval is for one exact address in one widget. Some sites refuse to be shown inside another page.
+- Widget code stays sandboxed when its address is opened directly.
+
 ## 1.0.1
 
 - **Crypto prices, redesigned.** The week's chart is wider and has its own colour and a line for where the week began, separate

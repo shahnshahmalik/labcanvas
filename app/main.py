@@ -382,6 +382,18 @@ def grant_widget(wid: str):
             return store.grant_widget(c, wid)
 
 
+class PageIn(BaseModel):
+    url: str
+
+
+@app.post("/api/widgets/{wid}/page")
+def allow_page(wid: str, body: PageIn):
+    """User approved the address of the web page this widget shows. Not exposed to the AI."""
+    with closing(db()) as c:
+        with history.track(c, f"Allowed {store.get_widget_row(c, wid)['title']} to show a web page"):
+            return store.allow_page(c, wid, body.url)
+
+
 @app.delete("/api/widgets/{wid}", status_code=204)
 def delete_widget(wid: str):
     with closing(db()) as c:
@@ -728,6 +740,8 @@ FRAME_CSP = "; ".join([
     "form-action 'none'",
     "base-uri 'none'",
     "frame-ancestors 'self'",
+    # Also when it is opened without our <iframe sandbox>: in a tab, or by a web page shown in a widget.
+    "sandbox allow-scripts",
 ])
 
 # Widget base styles use theme tokens only; the active tokens are inlined before this.
