@@ -62,5 +62,5 @@ class WebPages(AppTest):
 
     def test_widget_code_is_always_sandboxed(self):
         csp = self.http.get(f"/frame/{self.wid}").headers["content-security-policy"]
-        self.assertIn("sandbox allow-scripts;", csp)
+        self.assertTrue(csp.endswith("; sandbox allow-scripts"), csp)
         self.assertIn("frame-src 'none'", csp)

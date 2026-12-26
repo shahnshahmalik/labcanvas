@@ -729,8 +729,6 @@ async def post_chat(body: ChatIn):
 # ---------- sandboxed frame ----------
 
 FRAME_CSP = "; ".join([
-    # Also when it is opened without our <iframe sandbox>: in a tab, or by a web page shown in a widget.
-    "sandbox allow-scripts",
     "default-src 'none'",
     "script-src 'unsafe-inline'",
     "style-src 'unsafe-inline'",
@@ -742,6 +740,8 @@ FRAME_CSP = "; ".join([
     "form-action 'none'",
     "base-uri 'none'",
     "frame-ancestors 'self'",
+    # Also when it is opened without our <iframe sandbox>: in a tab, or by a web page shown in a widget.
+    "sandbox allow-scripts",
 ])
 
 # Widget base styles use theme tokens only; the active tokens are inlined before this.
